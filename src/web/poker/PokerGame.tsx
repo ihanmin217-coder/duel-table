@@ -1,11 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Seat } from '../../core/game.js';
 import {
   oneTwoThreePoker, view, legalMoves, valueOf, key, BET_CAP, ROUNDS, REASON_TEXT,
   type Combo, type PokerMove, type PokerReason, type PokerState, type RoundRecord, type GameRecord,
 } from '../../games/one-two-three-poker/engine.js';
 import { seatName, useMatch, type MatchSetup } from '../match.js';
-import { sfx } from '../sound.js';
 
 const PLACES = ['백', '십', '일'];
 const fmt = (c: Combo | null) => (c ? c.join('') : '?');
@@ -29,17 +28,6 @@ export function PokerGame({ setup, onRematch }: { setup: MatchSetup<unknown>; on
   const moves = myTurn ? legalMoves(s, viewer) : [];
   const newGame = v.games.length > seenGames ? v.games[seenGames] : null;
 
-  // 효과음: 카드 내기, 베팅, 라운드 종료, 대국 종료
-  const roundsDone = s.games.reduce((n, g) => n + g.rounds.length, 0) + s.rounds.length;
-  useEffect(() => {
-    const last = m.moves[m.moves.length - 1]?.move as PokerMove | undefined;
-    if (!last) return;
-    if (s.over) return sfx.end(s.over.winner === null || setup.seats[s.over.winner]?.kind === 'human');
-    ({ submit: sfx.card, raise: sfx.chips, call: sfx.chips, check: sfx.tap, fold: sfx.card })[last.type]();
-  }, [m.moves.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (roundsDone > 0 && !s.over) setTimeout(sfx.bell, 250);
-  }, [roundsDone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="game poker">

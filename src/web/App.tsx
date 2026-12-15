@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import type { BotLevel, Seat } from '../core/game.js';
 import { GAMES, type GameEntry } from './registry.js';
-import { isMuted, setMuted } from './sound.js';
+import { RulesDialog } from './rules/RulesDialog.js';
 import type { MatchSetup, SeatKind } from './match.js';
 
 type Screen = { kind: 'home' } | { kind: 'setup'; game: GameEntry } | { kind: 'play'; game: GameEntry; setup: MatchSetup<unknown>; key: number };
 
 export function App() {
   const [screen, setScreen] = useState<Screen>({ kind: 'home' });
-  const [muted, setMutedState] = useState(isMuted());
+  const [rules, setRules] = useState<{ game: GameEntry; tab: 'cards' | 'summary' | 'full' } | null>(null);
   const home = () => setScreen({ kind: 'home' });
 
   return (
@@ -18,19 +18,18 @@ export function App() {
           <button className="brand" onClick={home}>
             duel-table
           </button>
-          <nav>
-            <button aria-pressed={!muted} onClick={() => { setMuted(!muted); setMutedState(!muted); }}>{muted ? '소리 꺼짐' : '소리 켜짐'}</button>
-            {screen.kind === 'play' && (
-              <>
-                <button onClick={() => setScreen({ kind: 'setup', game: screen.game })}>새 게임</button>
-                <button onClick={home}>게임 목록</button>
-              </>
-            )}
-          </nav>
+          {screen.kind === 'play' && (
+            <nav>
+              <button onClick={() => setRules({ game: screen.game, tab: 'summary' })}>규칙 요약</button>
+              <button onClick={() => setRules({ game: screen.game, tab: 'full' })}>전체 규칙</button>
+              <button onClick={() => setScreen({ kind: 'setup', game: screen.game })}>새 게임</button>
+              <button onClick={home}>게임 목록</button>
+            </nav>
+          )}
         </div>
       </header>
       <main>
-        {screen.kind === 'home' && <Home onPick={(game) => setScreen({ kind: 'setup', game })} />}
+        {screen.kind === 'home' && <Home onPick={(game) => setScreen({ kind: 'setup', game })} onRules={(game) => setRules({ game, tab: 'cards' })} />}
         {screen.kind === 'setup' && (
           <Setup
             game={screen.game}
@@ -46,11 +45,12 @@ export function App() {
           />
         )}
       </main>
+      {rules && <RulesDialog name={rules.game.name} book={rules.game.rules} initial={rules.tab} onClose={() => setRules(null)} />}
     </>
   );
 }
 
-function Home({ onPick }: { onPick: (g: GameEntry) => void }) {
+function Home({ onPick, onRules }: { onPick: (g: GameEntry) => void; onRules: (g: GameEntry) => void }) {
   return (
     <section className="home">
       <h1>어떤 게임을 할까요?</h1>
@@ -63,9 +63,7 @@ function Home({ onPick }: { onPick: (g: GameEntry) => void }) {
             </p>
             <p>{g.tagline}</p>
             <div className="acts">
-              <a href={g.rulesUrl} target="_blank" rel="noreferrer">
-                규칙 보기
-              </a>
+              <button onClick={() => onRules(g)}>규칙 보기</button>
               <button className="pri" onClick={() => onPick(g)}>
                 플레이
               </button>

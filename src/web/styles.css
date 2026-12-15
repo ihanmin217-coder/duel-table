@@ -15,7 +15,7 @@ button:disabled{opacity:.35;cursor:not-allowed}
 .top{background:var(--band);color:#fff;padding:14px max(4vw,16px)}
 .top .bar{max-width:1100px;margin:0 auto;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
 .brand{background:none;border:0;color:#fff;font:700 30px/1 "Gaegu",cursive;padding:0}
-.top nav{display:flex;gap:8px}
+.top nav{display:flex;gap:8px;flex-wrap:wrap}
 .top nav button{background:#fff;color:#16181d;border:0;border-radius:10px;min-height:40px;padding:0 14px;font-weight:600}
 main{max-width:1100px;margin:0 auto;padding:22px max(4vw,16px) 48px}
 
@@ -103,3 +103,34 @@ legend{font-weight:700;margin-bottom:6px}
 .dl h2{font-size:24px;margin:0}
 .dl p{margin:0}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* 규칙 창 */
+.dl.rules{max-width:560px;max-height:92vh;overflow:auto;gap:12px}
+.rules-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rules-head .x{min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--paper);padding:0 12px}
+.tabs{display:flex;gap:6px;background:var(--soft);padding:4px;border-radius:12px}
+.tabs button{flex:1;min-height:40px;border:0;border-radius:9px;background:transparent;font-weight:600;color:var(--mute)}
+.tabs button.on{background:var(--paper);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.car{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}
+.car::-webkit-scrollbar{display:none}
+.slide{flex:0 0 100%;min-width:0;scroll-snap-align:start;padding:2px}
+.pic{background:var(--soft);border-radius:12px;padding:14px;display:grid;place-items:center;aspect-ratio:1/0.82}
+.pic svg{width:100%;max-width:320px;height:auto}
+.slide h3{margin:14px 0 4px;font-size:21px;line-height:1.2}
+.slide p{margin:0}
+.dots{display:flex;justify-content:center;gap:2px}
+.dots button{width:28px;height:28px;border-radius:50%;border:0;background:transparent;display:grid;place-items:center;padding:0}
+.dots button::after{content:"";width:9px;height:9px;border-radius:50%;background:var(--line)}
+.dots button.on::after{background:var(--band)}
+.summary{margin:0;padding-left:1.4em;display:grid;gap:8px}
+.full h3{font-size:18px;margin:18px 0 6px}
+.full section:first-child h3{margin-top:4px}
+.full p{margin:0 0 8px}
+.full ul{margin:0 0 8px;padding-left:1.2em;display:grid;gap:4px}
+.full table{border-collapse:collapse;font-size:14px;margin:4px 0 8px;width:100%}
+.full th,.full td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:start}
+.full th{color:var(--mute);font-weight:600}
+.scroll{overflow-x:auto}
+.src{color:var(--mute);font-size:14px}
+.src a{color:var(--blue)}
+.game-card .acts button{flex:1 1 auto}

@@ -6,6 +6,9 @@ import type { Seat } from '../core/game.js';
 import type { MatchSetup } from './match.js';
 import { SudokuGame } from './sudoku/SudokuGame.js';
 import { PokerGame } from './poker/PokerGame.js';
+import type { RuleBook } from './rules/RulesDialog.js';
+import { sudokuRules } from './sudoku/rules.js';
+import { pokerRules } from './poker/rules.js';
 
 export interface GameEntry {
   id: string;
@@ -13,7 +16,7 @@ export interface GameEntry {
   players: string;
   length: string;
   tagline: string;
-  rulesUrl: string;
+  rules: RuleBook;
   firstLabel: string;
   options: { key: string; label: string; choices: { value: string; label: string }[] }[];
   makeConfig: (first: Seat, options: Record<string, string>) => unknown;
@@ -27,7 +30,7 @@ export const GAMES: GameEntry[] = [
     players: '2인',
     length: '약 40~45수',
     tagline: '내가 적은 숫자가 상대가 다음에 둘 구역을 정합니다. 줄을 완성하거나 상대를 질식시키면 승리.',
-    rulesUrl: 'https://claude.ai/artifact/GnU4hmVjpfe3NqoNocy99P',
+    rules: sudokuRules,
     firstLabel: '선공',
     options: [],
     makeConfig: (first) => ({ first }),
@@ -39,7 +42,7 @@ export const GAMES: GameEntry[] = [
     players: '2인',
     length: '한 판 10라운드',
     tagline: '세 장의 카드로 세 자리 숫자를 만들고, 쓴 숫자의 종류만 공개한 채 칩을 겁니다.',
-    rulesUrl: 'https://claude.ai/artifact/6wNPH9dTrzifpsnZkP2cLy',
+    rules: pokerRules,
     firstLabel: '1라운드 선',
     options: [{ key: 'bestOf', label: '대국 길이', choices: [{ value: '3', label: '3판 2선승' }, { value: '1', label: '한 판' }] }],
     makeConfig: (first, o) => ({ first, bestOf: Number(o.bestOf) === 1 ? 1 : 3 }),
