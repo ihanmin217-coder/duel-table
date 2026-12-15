@@ -10,6 +10,7 @@
 ```
 src/core/game.ts              모든 게임이 따르는 엔진 틀 (GameDef), 기보 재생(replay), 시드 난수
 src/games/sudoku-duel/        스도쿠 듀얼 규칙 엔진과 봇
+src/games/one-two-three-poker/ 1·2·3 포커 규칙 엔진과 봇 (숨겨진 정보는 view()로 걸러냄)
 test/                         엔진 테스트 (봇끼리 자동 대국 포함)
 assets/sounds/                효과음·배경음 (출처는 credit.txt)
 ```
