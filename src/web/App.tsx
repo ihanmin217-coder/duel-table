@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import type { BotLevel, Seat } from '../core/game.js';
 import { GAMES, type GameEntry } from './registry.js';
+import { isMuted, setMuted } from './sound.js';
 import type { MatchSetup, SeatKind } from './match.js';
 
 type Screen = { kind: 'home' } | { kind: 'setup'; game: GameEntry } | { kind: 'play'; game: GameEntry; setup: MatchSetup<unknown>; key: number };
 
 export function App() {
   const [screen, setScreen] = useState<Screen>({ kind: 'home' });
+  const [muted, setMutedState] = useState(isMuted());
   const home = () => setScreen({ kind: 'home' });
 
   return (
@@ -16,12 +18,15 @@ export function App() {
           <button className="brand" onClick={home}>
             duel-table
           </button>
-          {screen.kind === 'play' && (
-            <nav>
-              <button onClick={() => setScreen({ kind: 'setup', game: screen.game })}>새 게임</button>
-              <button onClick={home}>게임 목록</button>
-            </nav>
-          )}
+          <nav>
+            <button aria-pressed={!muted} onClick={() => { setMuted(!muted); setMutedState(!muted); }}>{muted ? '소리 꺼짐' : '소리 켜짐'}</button>
+            {screen.kind === 'play' && (
+              <>
+                <button onClick={() => setScreen({ kind: 'setup', game: screen.game })}>새 게임</button>
+                <button onClick={home}>게임 목록</button>
+              </>
+            )}
+          </nav>
         </div>
       </header>
       <main>

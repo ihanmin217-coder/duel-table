@@ -5,6 +5,7 @@ import {
   type SudokuReason, type SudokuState,
 } from '../../games/sudoku-duel/engine.js';
 import { seatName, useMatch, type MatchSetup } from '../match.js';
+import { sfx } from '../sound.js';
 
 const pos = (i: number) => `${Math.floor(i / 9) + 1}행 ${(i % 9) + 1}열`;
 const KIND = { row: '가로줄', col: '세로줄', region: '구역' } as const;
@@ -38,6 +39,13 @@ export function SudokuGame({ setup, onRematch }: { setup: MatchSetup<unknown>; o
     setPend(0);
     setMsg('');
   };
+
+  // 효과음: 숫자를 적을 때 연필 소리, 끝나면 종료음
+  useEffect(() => {
+    if (!m.moves.length) return;
+    if (s.over) sfx.end(setup.seats[s.over.winner!]?.kind === 'human');
+    else sfx.pencil();
+  }, [m.moves.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 키보드: 숫자, Enter, Esc
   useEffect(() => {
