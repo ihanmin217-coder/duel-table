@@ -115,7 +115,7 @@ legend{font-weight:700;margin-bottom:6px}
 .car::-webkit-scrollbar{display:none}
 .slide{flex:0 0 100%;min-width:0;scroll-snap-align:start;padding:2px}
 .pic{background:var(--soft);border-radius:12px;padding:14px;display:grid;place-items:center;aspect-ratio:1/0.82}
-.pic svg{width:100%;max-width:320px;height:auto}
+.pic svg{width:100%;height:100%;max-width:320px;display:block}
 .slide h3{margin:14px 0 4px;font-size:21px;line-height:1.2}
 .slide p{margin:0}
 .dots{display:flex;justify-content:center;gap:2px}
