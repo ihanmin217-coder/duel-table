@@ -2,13 +2,13 @@
  * Supabase 서버 함수 'match'의 입구 (Deno). scripts/build-functions.mjs가 엔진과 함께 하나로 묶어
  * supabase/functions/match/index.js를 만듭니다.
  *
- * 요청: POST { action: 'create' | 'join' | 'state' | 'play' | 'resign', ... }
+ * 요청: POST { action: 'create' | 'join' | 'start' | 'leave' | 'state' | 'play' | 'resign', ... }
  * 로그인한 사용자의 토큰(Authorization: Bearer)이 있어야 합니다.
  */
 // @ts-expect-error Deno에서 npm: 주소로 가져옵니다
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import type { RecordedMove } from '../core/game.js';
-import { createMatch, getMatchView, joinMatch, playMove, resign, ServiceError, type MatchRow, type Store } from './service.js';
+import { createMatch, getMatchView, joinMatch, leaveMatch, playMove, resign, startMatch, ServiceError, type MatchRow, type Store } from './service.js';
 
 declare const Deno: { env: { get(k: string): string | undefined }; serve(h: (r: Request) => Promise<Response>): void };
 
@@ -77,6 +77,10 @@ Deno.serve(async (req: Request) => {
         return json(await createMatch(db, user, { game: String(body.game), first: body.first, options: body.options ?? {} }));
       case 'join':
         return json(await joinMatch(db, user, String(body.code ?? '')));
+      case 'start':
+        return json(await startMatch(db, user, String(body.id)));
+      case 'leave':
+        return json(await leaveMatch(db, user, String(body.id)));
       case 'state':
         return json(await getMatchView(db, user, String(body.id)));
       case 'play':

@@ -56,15 +56,18 @@ export interface MatchView {
   toAct: Seat[];
   result: GameResult | null;
   moveCount: number;
-  /** 아직 상대가 없을 때만, 만든 사람에게 보입니다 */
+  /** 대기실(시작 전)에서만 보이는 방 코드 */
   inviteCode: string | null;
+  /** 내가 방장인지 */
+  host: boolean;
 }
 
 const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
+/** 방 코드: 헷갈리는 글자(0·O, 1·I)를 뺀 6자리 */
 export function newInviteCode(rand: () => number = Math.random): string {
   let s = '';
-  for (let i = 0; i < 8; i++) s += CODE_ABC[Math.floor(rand() * CODE_ABC.length)];
+  for (let i = 0; i < 6; i++) s += CODE_ABC[Math.floor(rand() * CODE_ABC.length)];
   return s;
 }
 
@@ -103,14 +106,41 @@ export async function createMatch(
   return getMatchView(db, user, row.id);
 }
 
+/** 방 코드로 대기실에 들어갑니다. 대국은 방장이 시작합니다 */
 export async function joinMatch(db: Store, user: string, code: string): Promise<MatchView> {
-  const m = await db.getMatchByCode(code.trim().toUpperCase());
-  if (!m || m.status === 'cancelled') throw new ServiceError('code', '초대 코드를 찾을 수 없습니다.', 404);
+  const m = await db.getMatchByCode(code.replace(/\s/g, '').toUpperCase());
+  if (!m || m.status !== 'waiting') throw new ServiceError('code', '방 코드를 찾을 수 없습니다.', 404);
   if (seatOf(m, user) !== null) return getMatchView(db, user, m.id);
-  if (m.seat1 !== null) throw new ServiceError('full', '이미 두 사람이 모두 들어온 대국입니다.', 409);
-  if (!(await db.takeSeat(m.id, 1, user))) throw new ServiceError('full', '이미 두 사람이 모두 들어온 대국입니다.', 409);
-  await db.updateMatch(m.id, { status: 'playing', invite_code: null });
+  if (m.seat1 !== null) throw new ServiceError('full', '이미 두 사람이 모두 들어온 방입니다.', 409);
+  if (!(await db.takeSeat(m.id, 1, user))) throw new ServiceError('full', '이미 두 사람이 모두 들어온 방입니다.', 409);
+  await db.updateMatch(m.id, {}); // 방장 화면이 알아차리도록 갱신 시각만 바꿉니다
   return getMatchView(db, user, m.id);
+}
+
+/** 방장이 대국을 시작합니다 */
+export async function startMatch(db: Store, user: string, id: string): Promise<MatchView> {
+  const m = await db.getMatch(id);
+  if (!m) throw new ServiceError('match', '방을 찾을 수 없습니다.', 404);
+  if (m.created_by !== user) throw new ServiceError('host', '방장만 시작할 수 있습니다.', 403);
+  if (m.status !== 'waiting') throw new ServiceError('status', '이미 시작했거나 닫힌 방입니다.');
+  if (!m.seat1) throw new ServiceError('alone', '상대가 들어와야 시작할 수 있습니다.');
+  await db.updateMatch(id, { status: 'playing', invite_code: null });
+  return getMatchView(db, user, id);
+}
+
+/** 대기실에서 나가기: 손님은 자리를 비우고, 방장이 나가면 방이 닫힙니다 */
+export async function leaveMatch(db: Store, user: string, id: string): Promise<MatchView | null> {
+  const m = await db.getMatch(id);
+  if (!m) throw new ServiceError('match', '방을 찾을 수 없습니다.', 404);
+  const seat = seatOf(m, user);
+  if (seat === null) throw new ServiceError('seat', '이 방의 참가자가 아닙니다.', 403);
+  if (m.status !== 'waiting') throw new ServiceError('status', '대국 중에는 기권으로 나갈 수 있습니다.');
+  if (m.created_by === user) {
+    await db.updateMatch(id, { status: 'cancelled', invite_code: null });
+  } else {
+    await db.updateMatch(id, { seat1: null });
+  }
+  return null;
 }
 
 async function load(db: Store, user: string, id: string) {
@@ -140,11 +170,10 @@ async function toView(db: Store, m: MatchRow, seat: Seat, def: (typeof GAME_SPEC
     toAct,
     result: m.result ?? def.result(state),
     moveCount,
-    inviteCode: m.status === 'waiting' && m.created_by === seatUser(m, seat) ? m.invite_code : null,
+    inviteCode: m.status === 'waiting' ? m.invite_code : null,
+    host: m.created_by === (seat === 0 ? m.seat0 : m.seat1),
   };
 }
-
-const seatUser = (m: MatchRow, seat: Seat) => (seat === 0 ? m.seat0 : m.seat1);
 
 export async function getMatchView(db: Store, user: string, id: string): Promise<MatchView> {
   const { m, seat, g, moves, state } = await load(db, user, id);
@@ -172,10 +201,6 @@ export async function playMove(db: Store, user: string, id: string, move: unknow
 /** 기권: 상대 승리로 끝냅니다 */
 export async function resign(db: Store, user: string, id: string): Promise<MatchView> {
   const { m, seat, g, state, moves } = await load(db, user, id);
-  if (m.status === 'waiting') {
-    await db.updateMatch(id, { status: 'cancelled', invite_code: null });
-    return toView(db, { ...m, status: 'cancelled' }, seat, g.def, state, moves.length);
-  }
   if (m.status !== 'playing') throw new ServiceError('status', '끝난 대국입니다.');
   const result: GameResult = { winner: seat === 0 ? 1 : 0, reason: 'resign' };
   await db.updateMatch(id, { status: 'over', result });

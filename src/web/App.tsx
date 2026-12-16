@@ -4,14 +4,13 @@ import { GAMES, type GameEntry } from './registry.js';
 import { RulesDialog } from './rules/RulesDialog.js';
 import { useLocalMatch, type MatchSetup, type SeatKind } from './match.js';
 import { api, ApiError, supabase, useAuth, type Profile } from './online/client.js';
-import { JoinScreen, LoginPanel, MyMatches, OnlineRoom, ProfileSetup } from './online/screens.js';
+import { CodeEntry, LoginPanel, MyMatches, NewPasswordPanel, OnlineRoom, ProfileSetup } from './online/screens.js';
 
 type Screen =
   | { kind: 'home' }
   | { kind: 'setup'; game: GameEntry }
   | { kind: 'play'; game: GameEntry; setup: MatchSetup<unknown>; key: number }
   | { kind: 'login'; then: Screen }
-  | { kind: 'join'; code: string }
   | { kind: 'room'; id: string };
 
 export interface OnlineStart {
@@ -20,18 +19,14 @@ export interface OnlineStart {
   options: Record<string, string>;
 }
 
-/** 주소창: ?m=대국 또는 ?join=초대코드. 새로고침해도 같은 대국으로 돌아옵니다 */
+/** 주소창: ?m=방. 새로고침해도 같은 방으로 돌아옵니다 */
 function fromUrl(): Screen {
-  const q = new URLSearchParams(location.search);
-  const m = q.get('m');
-  const join = q.get('join');
-  if (m) return { kind: 'room', id: m };
-  if (join) return { kind: 'join', code: join };
-  return { kind: 'home' };
+  const m = new URLSearchParams(location.search).get('m');
+  return m ? { kind: 'room', id: m } : { kind: 'home' };
 }
 
 function toUrl(s: Screen) {
-  const q = s.kind === 'room' ? `?m=${s.id}` : s.kind === 'join' ? `?join=${s.code}` : '';
+  const q = s.kind === 'room' ? `?m=${s.id}` : '';
   if (location.search !== q) history.replaceState(null, '', `${location.pathname}${q}${location.hash}`);
 }
 
@@ -54,20 +49,21 @@ export function App() {
       openRoom(v.id);
       return null;
     } catch (e) {
-      return e instanceof ApiError ? e.message : '대국을 만들지 못했습니다.';
+      return e instanceof ApiError ? e.message : '방을 만들지 못했습니다.';
     }
   };
 
-  const needsLogin = screen.kind === 'room' || screen.kind === 'join';
+  const needsLogin = screen.kind === 'room';
   const playing = screen.kind === 'play' ? screen.game : null;
 
   let body: React.ReactNode;
   if (!auth.ready && needsLogin) body = <p className="sub">불러오는 중입니다…</p>;
+  else if (auth.recovery && auth.session) body = <NewPasswordPanel onDone={() => { auth.endRecovery(); home(); }} />;
   else if (auth.session && !auth.profile && auth.ready) body = <ProfileSetup userId={auth.session.user.id} onDone={auth.reloadProfile} />;
-  else if (needsLogin && !auth.session) body = <LoginPanel note={screen.kind === 'join' ? '초대받은 대국에 들어가려면 로그인해 주세요.' : '이 대국을 보려면 로그인해 주세요.'} />;
+  else if (needsLogin && !auth.session) body = <LoginPanel note="이 방에 들어가려면 로그인해 주세요." />;
   else if (screen.kind === 'login') body = <LoginPanel note="온라인 대국은 로그인한 뒤에 할 수 있습니다." />;
   else if (screen.kind === 'home')
-    body = <Home profile={auth.profile} onOpen={openRoom} onPick={(game) => setScreen({ kind: 'setup', game })} onRules={(game) => setRules({ game, tab: 'cards' })} />;
+    body = <Home profile={auth.profile} onLogin={() => setScreen({ kind: 'login', then: { kind: 'home' } })} onOpen={openRoom} onPick={(game) => setScreen({ kind: 'setup', game })} onRules={(game) => setRules({ game, tab: 'cards' })} />;
   else if (screen.kind === 'setup')
     body = (
       <Setup
@@ -81,7 +77,6 @@ export function App() {
     );
   else if (screen.kind === 'play')
     body = <LocalTable key={screen.key} game={screen.game} setup={screen.setup} onRematch={() => setScreen({ ...screen, setup: { ...screen.setup, seed: Date.now() }, key: Date.now() })} />;
-  else if (screen.kind === 'join') body = <JoinScreen code={screen.code} onJoined={openRoom} onHome={home} />;
   else body = <OnlineRoom key={screen.id} id={screen.id} onHome={home} />;
 
   return (
@@ -121,11 +116,15 @@ function LocalTable({ game, setup, onRematch }: { game: GameEntry; setup: MatchS
   return <game.Component m={m} onRematch={onRematch} />;
 }
 
-function Home({ profile, onOpen, onPick, onRules }: { profile: Profile | null; onOpen: (id: string) => void; onPick: (g: GameEntry) => void; onRules: (g: GameEntry) => void }) {
+function Home({
+  profile, onLogin, onOpen, onPick, onRules,
+}: { profile: Profile | null; onLogin: () => void; onOpen: (id: string) => void; onPick: (g: GameEntry) => void; onRules: (g: GameEntry) => void }) {
   return (
     <section className="home">
+      <h1>메인 홀</h1>
+      <CodeEntry loggedIn={!!profile} onLogin={onLogin} onJoined={onOpen} />
       {profile && <MyMatches profile={profile} onOpen={onOpen} />}
-      <h1>어떤 게임을 할까요?</h1>
+      <h2 className="sec">어떤 게임을 할까요?</h2>
       <div className="cards">
         {GAMES.map((g) => (
           <article key={g.id} className="game-card">
@@ -191,7 +190,7 @@ function Setup({
         label="대전 방식"
         value={mode}
         onChange={(v) => setMode(v as 'hot' | 'bot' | 'online')}
-        choices={[{ value: 'bot', label: '봇과 대전' }, { value: 'hot', label: '같은 기기 2인' }, { value: 'online', label: '친구와 온라인 (초대 링크)' }]}
+        choices={[{ value: 'bot', label: '봇과 대전' }, { value: 'hot', label: '같은 기기 2인' }, { value: 'online', label: '친구와 온라인 (방 만들기)' }]}
       />
       {mode === 'bot' && (
         <Choice label="봇 난이도" value={level} onChange={(v) => setLevel(v as BotLevel)} choices={[{ value: 'easy', label: '쉬움' }, { value: 'normal', label: '보통' }, { value: 'hard', label: '어려움' }]} />
@@ -205,11 +204,11 @@ function Setup({
       {game.options.map((o) => (
         <Choice key={o.key} label={o.label} value={extra[o.key]} onChange={(v) => setExtra({ ...extra, [o.key]: v })} choices={o.choices} />
       ))}
-      {mode === 'online' && <p className="sub">{loggedIn ? '시작하면 친구에게 보낼 초대 링크가 만들어집니다.' : '온라인 대국은 로그인한 뒤에 할 수 있습니다.'}</p>}
+      {mode === 'online' && <p className="sub">{loggedIn ? '방을 만들면 대기실과 방 코드가 생깁니다. 친구가 메인 홀에서 코드를 입력하면 들어옵니다.' : '온라인 대국은 로그인한 뒤에 할 수 있습니다.'}</p>}
       <div className="acts">
         <button onClick={onCancel}>취소</button>
         <button className="pri" disabled={busy} onClick={start}>
-          {mode !== 'online' ? '시작' : loggedIn ? '초대 링크 만들기' : '로그인하기'}
+          {mode !== 'online' ? '시작' : loggedIn ? '방 만들기' : '로그인하기'}
         </button>
       </div>
       {msg && <p className="msg">{msg}</p>}

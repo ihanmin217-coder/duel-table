@@ -73,5 +73,12 @@ export function useOnlineMatch(id: string) {
     online: true,
   };
 
-  return { mv, match, error, busy, resign: () => send({ action: 'resign' }), refresh };
+  return {
+    mv, match, error, busy, refresh,
+    resign: () => send({ action: 'resign' }),
+    start: () => send({ action: 'start' }),
+    leave: async () => {
+      try { await api({ action: 'leave', id }); } catch { /* 이미 닫힌 방이면 그냥 나갑니다 */ }
+    },
+  };
 }

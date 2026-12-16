@@ -15,6 +15,8 @@ export function useAuth() {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [ready, setReady] = useState(false);
+  /** 비밀번호 찾기 메일의 링크로 들어온 상태: 새 비밀번호를 정해야 합니다 */
+  const [recovery, setRecovery] = useState(false);
 
   const loadProfile = useCallback(async (s: Session | null) => {
     if (!s) {
@@ -33,13 +35,14 @@ export function useAuth() {
     });
     const { data } = supabase.auth.onAuthStateChange((event, s) => {
       setSession(s);
+      if (event === 'PASSWORD_RECOVERY') setRecovery(true);
       // 토큰 갱신 때마다 다시 읽을 필요는 없습니다
       if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'USER_UPDATED') setTimeout(() => loadProfile(s), 0);
     });
     return () => data.subscription.unsubscribe();
   }, [loadProfile]);
 
-  return { session, profile, ready, reloadProfile: () => loadProfile(session) };
+  return { session, profile, ready, recovery, endRecovery: () => setRecovery(false), reloadProfile: () => loadProfile(session) };
 }
 
 export class ApiError extends Error {
@@ -61,4 +64,11 @@ export async function api(body: Record<string, unknown>): Promise<MatchView> {
     throw new ApiError(info?.error ?? 'network', info?.message ?? '서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.');
   }
   return data as MatchView;
+}
+
+/** 닉네임을 쓸 수 있는지 (2~16자, 다른 사람과 겹치지 않음. 대소문자는 같은 것으로 봅니다) */
+export async function nicknameAvailable(name: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('nickname_available', { name });
+  if (error) throw error;
+  return data === true;
 }

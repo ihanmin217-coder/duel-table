@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RecordedMove, Seat } from '../src/core/game.js';
-import { createMatch, joinMatch, getMatchView, playMove, resign, ServiceError, type MatchRow, type Store } from '../src/server/service.js';
+import { createMatch, joinMatch, getMatchView, leaveMatch, playMove, resign, startMatch, ServiceError, type MatchRow, type Store } from '../src/server/service.js';
 import { mulberry32 } from '../src/core/game.js';
 
 /** 메모리 저장소: 서버 함수의 Supabase 저장소와 같은 약속을 지킵니다 */
@@ -43,24 +43,46 @@ const err = async (p: Promise<unknown>) => {
 };
 
 describe('온라인 대국 서비스', () => {
-  it('초대 코드로 들어오면 대국이 시작되고, 코드는 사라집니다', async () => {
+  it('방 코드로 대기실에 들어가고, 방장이 시작하면 코드가 사라집니다', async () => {
     const db = memStore();
     const a = await createMatch(db, 'A', { game: 'sudoku-duel', first: 'me' }, mulberry32(1));
     expect(a.status).toBe('waiting');
-    expect(a.inviteCode).toMatch(/^[A-Z2-9]{8}$/);
-    expect(await err(playMove(db, 'A', a.id, { i: 0, d: 1 }))).toBe('status');
-    const b = await joinMatch(db, 'B', a.inviteCode!.toLowerCase());
+    expect(a.host).toBe(true);
+    expect(a.inviteCode).toMatch(/^[A-Z2-9]{6}$/);
+    expect(await err(startMatch(db, 'A', a.id))).toBe('alone');
+    const b = await joinMatch(db, 'B', ` ${a.inviteCode!.toLowerCase()} `);
     expect(b.seat).toBe(1);
-    expect(b.status).toBe('playing');
+    expect(b.host).toBe(false);
+    expect(b.status).toBe('waiting');
+    expect(b.inviteCode).toBe(a.inviteCode);
     expect(b.names).toEqual(['닉-A', '닉-B']);
+    expect(await err(joinMatch(db, 'C', a.inviteCode!))).toBe('full');
+    expect(await err(playMove(db, 'A', a.id, { i: 0, d: 1 }))).toBe('status');
+    expect(await err(startMatch(db, 'B', a.id))).toBe('host');
+    const s = await startMatch(db, 'A', a.id);
+    expect(s.status).toBe('playing');
+    expect(s.inviteCode).toBeNull();
     expect(await err(joinMatch(db, 'C', a.inviteCode!))).toBe('code');
     expect(await err(getMatchView(db, 'C', a.id))).toBe('seat');
+  });
+
+  it('손님이 나가면 자리가 비고, 방장이 나가면 방이 닫힙니다', async () => {
+    const db = memStore();
+    const a = await createMatch(db, 'A', { game: 'sudoku-duel', first: 'me' });
+    await joinMatch(db, 'B', a.inviteCode!);
+    await leaveMatch(db, 'B', a.id);
+    expect((await getMatchView(db, 'A', a.id)).names).toEqual(['닉-A', null]);
+    await joinMatch(db, 'C', a.inviteCode!);
+    await leaveMatch(db, 'A', a.id);
+    expect((await getMatchView(db, 'C', a.id)).status).toBe('cancelled');
+    expect(await err(joinMatch(db, 'D', a.inviteCode!))).toBe('code');
   });
 
   it('차례와 규칙을 서버에서 검사합니다', async () => {
     const db = memStore();
     const a = await createMatch(db, 'A', { game: 'sudoku-duel', first: 'me' });
     await joinMatch(db, 'B', a.inviteCode!);
+    await startMatch(db, 'A', a.id);
     expect(await err(playMove(db, 'B', a.id, { i: 0, d: 1 }))).toBe('turn');
     const v = await playMove(db, 'A', a.id, { i: 0, d: 5 });
     expect(v.moveCount).toBe(1);
@@ -72,6 +94,7 @@ describe('온라인 대국 서비스', () => {
     const db = memStore();
     const a = await createMatch(db, 'A', { game: 'one-two-three-poker', first: 'me', options: { bestOf: '1' } });
     await joinMatch(db, 'B', a.inviteCode!);
+    await startMatch(db, 'A', a.id);
     const users = ['A', 'B'];
     let safety = 0;
     for (;;) {
@@ -96,6 +119,7 @@ describe('온라인 대국 서비스', () => {
     const db = memStore();
     const a = await createMatch(db, 'A', { game: 'sudoku-duel', first: 'opp' });
     await joinMatch(db, 'B', a.inviteCode!);
+    await startMatch(db, 'A', a.id);
     const v = await resign(db, 'B', a.id);
     expect(v.result).toEqual({ winner: 0, reason: 'resign' });
     expect(v.status).toBe('over');

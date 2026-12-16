@@ -1,87 +1,213 @@
 import { useEffect, useState } from 'react';
 import type { MatchView } from '../../server/service.js';
 import { GAMES, type GameEntry } from '../registry.js';
-import { api, ApiError, supabase, type Profile } from './client.js';
+import { api, ApiError, nicknameAvailable, supabase, type Profile } from './client.js';
 import { useOnlineMatch } from './useOnlineMatch.js';
 
 const gameOf = (id: string): GameEntry | undefined => GAMES.find((g) => g.id === id);
 
-/** 구글·카카오 로그인은 키를 설정한 뒤 true로 켭니다 (지금은 이메일 인증코드만) */
+/** 구글·카카오 로그인은 키를 설정한 뒤 true로 켭니다 (지금은 이메일 + 비밀번호만) */
 const SOCIAL_LOGIN = false;
+const MIN_PW = 8;
+const EMAIL_RE = /^\S+@\S+\.\S+$/;
 
-/** 이메일 인증코드 로그인 (+ 나중에 구글·카카오) */
+function authMessage(e: { message?: string; code?: string; status?: number }): string {
+  const m = `${e.code ?? ''} ${e.message ?? ''}`.toLowerCase();
+  if (m.includes('invalid login') || m.includes('invalid_credentials')) return '이메일 또는 비밀번호가 맞지 않습니다.';
+  if (m.includes('email not confirmed') || m.includes('email_not_confirmed')) return '가입 확인 메일의 링크를 먼저 눌러 주세요.';
+  if (m.includes('already registered') || m.includes('user_already_exists')) return '이미 가입된 이메일입니다. 로그인해 주세요.';
+  if (m.includes('database error')) return '이미 쓰고 있는 닉네임입니다. 다른 닉네임을 골라 주세요.';
+  if (m.includes('weak') || m.includes('password should')) return `비밀번호는 ${MIN_PW}자 이상으로 정해 주세요.`;
+  if (e.status === 429 || m.includes('rate limit')) return '잠시 후 다시 시도해 주세요.';
+  return '처리하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+}
+
+/** 닉네임 입력칸: 입력을 멈추면 중복을 바로 확인합니다 */
+function NicknameField({ value, onChange, onStatus }: { value: string; onChange: (v: string) => void; onStatus: (ok: boolean) => void }) {
+  const [state, setState] = useState<'idle' | 'checking' | 'ok' | 'taken' | 'short'>('idle');
+  useEffect(() => {
+    const v = value.trim();
+    onStatus(false);
+    if (!v) return setState('idle');
+    if (v.length < 2 || v.length > 16) return setState('short');
+    setState('checking');
+    let live = true;
+    const t = setTimeout(async () => {
+      try {
+        const ok = await nicknameAvailable(v);
+        if (!live) return;
+        setState(ok ? 'ok' : 'taken');
+        onStatus(ok);
+      } catch {
+        if (live) setState('idle');
+      }
+    }, 350);
+    return () => { live = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+  const note = { idle: '', checking: '확인하는 중…', ok: '쓸 수 있는 닉네임입니다.', taken: '이미 쓰고 있는 닉네임입니다.', short: '2~16자로 정해 주세요.' }[state];
+  return (
+    <label className="fld">
+      <span>닉네임</span>
+      <input placeholder="2~16자" maxLength={16} value={value} onChange={(e) => onChange(e.target.value)} autoComplete="nickname" />
+      <small className={state === 'ok' ? 'good' : state === 'taken' || state === 'short' ? 'bad' : ''}>{note}</small>
+    </label>
+  );
+}
+
+/** 이메일 + 비밀번호 로그인, 회원가입, 비밀번호 찾기 */
 export function LoginPanel({ note }: { note?: string }) {
+  const [mode, setMode] = useState<'login' | 'signup' | 'forgot'>('login');
   const [email, setEmail] = useState('');
-  const [sent, setSent] = useState(false);
-  const [code, setCode] = useState('');
+  const [pw, setPw] = useState('');
+  const [pw2, setPw2] = useState('');
+  const [nickname, setNickname] = useState('');
+  const [nickOk, setNickOk] = useState(false);
+  const [age, setAge] = useState(false);
   const [msg, setMsg] = useState('');
+  const [done, setDone] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const go = (m: typeof mode) => { setMode(m); setMsg(''); setDone(''); };
+
   const oauth = async (provider: 'google' | 'kakao') => {
-    setMsg('');
     const { error } = await supabase.auth.signInWithOAuth({ provider, options: { redirectTo: window.location.href } });
-    if (error) setMsg(provider === 'google' ? '구글 로그인을 아직 쓸 수 없습니다.' : '카카오 로그인을 아직 쓸 수 없습니다.');
+    if (error) setMsg('이 로그인 방식은 아직 쓸 수 없습니다.');
   };
 
-  const sendCode = async () => {
-    if (!/^\S+@\S+\.\S+$/.test(email)) return setMsg('이메일 주소를 확인해 주세요.');
-    setBusy(true);
+  const submit = async () => {
     setMsg('');
-    const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
-    setBusy(false);
-    if (error) return setMsg(error.status === 429 ? '잠시 후 다시 시도해 주세요. (메일 보내기 횟수 제한)' : '인증코드를 보내지 못했습니다.');
-    setSent(true);
-    setMsg(`${email}로 인증코드를 보냈습니다. 메일이 안 보이면 스팸함도 확인해 주세요.`);
+    if (!EMAIL_RE.test(email)) return setMsg('이메일 주소를 확인해 주세요.');
+    setBusy(true);
+    try {
+      if (mode === 'login') {
+        const { error } = await supabase.auth.signInWithPassword({ email, password: pw });
+        if (error) setMsg(authMessage(error));
+      } else if (mode === 'signup') {
+        if (pw.length < MIN_PW) return setMsg(`비밀번호는 ${MIN_PW}자 이상으로 정해 주세요.`);
+        if (pw !== pw2) return setMsg('비밀번호 확인이 맞지 않습니다.');
+        if (!nickOk) return setMsg('닉네임을 확인해 주세요.');
+        if (!age) return setMsg('만 14세 이상만 가입할 수 있습니다.');
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password: pw,
+          options: { data: { nickname: nickname.trim(), age_confirmed: true }, emailRedirectTo: location.origin + location.pathname },
+        });
+        if (error) return setMsg(authMessage(error));
+        // 이미 가입된 이메일이면 Supabase는 신원 정보가 빈 사용자를 돌려줍니다
+        if (data.user && data.user.identities?.length === 0) return setMsg('이미 가입된 이메일입니다. 로그인하거나 비밀번호 찾기를 해 주세요.');
+        if (!data.session) setDone(`${email}로 가입 확인 메일을 보냈습니다. 메일의 링크를 누르면 가입이 끝나고 바로 로그인됩니다. 메일이 안 보이면 스팸함도 확인해 주세요.`);
+      } else {
+        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+        if (error) return setMsg(authMessage(error));
+        setDone(`${email}로 비밀번호를 다시 정하는 링크를 보냈습니다.`);
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const verify = async () => {
-    setBusy(true);
-    const { error } = await supabase.auth.verifyOtp({ email, token: code.trim(), type: 'email' });
-    setBusy(false);
-    if (error) setMsg('인증코드가 맞지 않거나 시간이 지났습니다.');
-  };
+  if (done) {
+    return (
+      <section className="login">
+        <h1>메일을 확인해 주세요</h1>
+        <p className="sub">{done}</p>
+        <div className="acts"><button onClick={() => go('login')}>로그인 화면으로</button></div>
+      </section>
+    );
+  }
 
   return (
     <section className="login">
-      <h1>로그인</h1>
-      {note && <p className="sub">{note}</p>}
-      {SOCIAL_LOGIN && (
+      <h1>{mode === 'login' ? '로그인' : mode === 'signup' ? '회원가입' : '비밀번호 찾기'}</h1>
+      {note && mode === 'login' && <p className="sub">{note}</p>}
+      {SOCIAL_LOGIN && mode === 'login' && (
         <>
           <div className="acts col">
             <button className="google" onClick={() => oauth('google')}>구글로 계속하기</button>
             <button className="kakao" onClick={() => oauth('kakao')}>카카오로 계속하기</button>
           </div>
-          <p className="or">또는 이메일 인증코드</p>
+          <p className="or">또는 이메일</p>
         </>
       )}
-      <p className="sub">이메일로 받은 인증코드를 입력하면 로그인됩니다. 처음이면 자동으로 가입됩니다.</p>
-      {!sent ? (
-        <form className="field" onSubmit={(e) => { e.preventDefault(); sendCode(); }}>
-          <input type="email" autoComplete="email" placeholder="이메일 주소" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="이메일 주소" />
-          <button className="pri" disabled={busy}>인증코드 받기</button>
-        </form>
-      ) : (
-        <form className="field" onSubmit={(e) => { e.preventDefault(); verify(); }}>
-          <input inputMode="numeric" autoComplete="one-time-code" placeholder="인증코드" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} aria-label="인증코드" />
-          <button className="pri" disabled={busy || code.length < 6}>확인</button>
-        </form>
-      )}
-      {sent && <button className="link" onClick={() => { setSent(false); setCode(''); setMsg(''); }}>다른 이메일로 받기</button>}
-      <p className="msg" role="status">{msg}</p>
+      <form className="form" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+        <label className="fld">
+          <span>이메일</span>
+          <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </label>
+        {mode !== 'forgot' && (
+          <label className="fld">
+            <span>비밀번호</span>
+            <input type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} placeholder={mode === 'signup' ? `${MIN_PW}자 이상` : ''} value={pw} onChange={(e) => setPw(e.target.value)} />
+          </label>
+        )}
+        {mode === 'signup' && (
+          <>
+            <label className="fld">
+              <span>비밀번호 확인</span>
+              <input type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} />
+            </label>
+            <NicknameField value={nickname} onChange={setNickname} onStatus={setNickOk} />
+            <label className="check">
+              <input type="checkbox" checked={age} onChange={(e) => setAge(e.target.checked)} />
+              만 14세 이상입니다
+            </label>
+          </>
+        )}
+        <p className="msg" role="status">{msg}</p>
+        <button className="pri wide" disabled={busy}>
+          {mode === 'login' ? '로그인' : mode === 'signup' ? '가입하기' : '재설정 링크 받기'}
+        </button>
+      </form>
+      <div className="links">
+        {mode === 'login' ? (
+          <>
+            <button className="link" onClick={() => go('signup')}>회원가입</button>
+            <button className="link" onClick={() => go('forgot')}>비밀번호를 잊으셨나요?</button>
+          </>
+        ) : (
+          <button className="link" onClick={() => go('login')}>로그인으로 돌아가기</button>
+        )}
+      </div>
     </section>
   );
 }
 
-/** 처음 로그인한 사람: 닉네임과 만 14세 이상 확인 */
+/** 비밀번호 찾기 링크로 들어온 사람: 새 비밀번호 정하기 */
+export function NewPasswordPanel({ onDone }: { onDone: () => void }) {
+  const [pw, setPw] = useState('');
+  const [pw2, setPw2] = useState('');
+  const [msg, setMsg] = useState('');
+  const save = async () => {
+    if (pw.length < MIN_PW) return setMsg(`비밀번호는 ${MIN_PW}자 이상으로 정해 주세요.`);
+    if (pw !== pw2) return setMsg('비밀번호 확인이 맞지 않습니다.');
+    const { error } = await supabase.auth.updateUser({ password: pw });
+    if (error) return setMsg(authMessage(error));
+    onDone();
+  };
+  return (
+    <section className="login">
+      <h1>새 비밀번호 정하기</h1>
+      <form className="form" onSubmit={(e) => { e.preventDefault(); save(); }}>
+        <label className="fld"><span>새 비밀번호</span><input type="password" autoComplete="new-password" placeholder={`${MIN_PW}자 이상`} value={pw} onChange={(e) => setPw(e.target.value)} /></label>
+        <label className="fld"><span>새 비밀번호 확인</span><input type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} /></label>
+        <p className="msg" role="status">{msg}</p>
+        <button className="pri wide">저장</button>
+      </form>
+    </section>
+  );
+}
+
+/** 프로필이 없는 사람(예전 방식으로 가입): 닉네임과 만 14세 이상 확인 */
 export function ProfileSetup({ userId, onDone }: { userId: string; onDone: () => void }) {
   const [nickname, setNickname] = useState('');
+  const [nickOk, setNickOk] = useState(false);
   const [age, setAge] = useState(false);
   const [msg, setMsg] = useState('');
-  const ok = nickname.trim().length >= 2 && nickname.trim().length <= 16 && age;
 
   const save = async () => {
     const { error } = await supabase.from('profiles').insert({ id: userId, nickname: nickname.trim(), age_confirmed_at: new Date().toISOString() });
-    if (error) return setMsg('저장하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+    if (error) return setMsg(error.code === '23505' ? '이미 쓰고 있는 닉네임입니다.' : '저장하지 못했습니다. 잠시 후 다시 시도해 주세요.');
     onDone();
   };
 
@@ -89,75 +215,98 @@ export function ProfileSetup({ userId, onDone }: { userId: string; onDone: () =>
     <section className="login">
       <h1>처음 오셨네요</h1>
       <p className="sub">대국에서 상대에게 보일 닉네임을 정해 주세요.</p>
-      <form onSubmit={(e) => { e.preventDefault(); if (ok) save(); }}>
-        <div className="field">
-          <input placeholder="닉네임 (2~16자)" maxLength={16} value={nickname} onChange={(e) => setNickname(e.target.value)} aria-label="닉네임" />
-        </div>
+      <form className="form" onSubmit={(e) => { e.preventDefault(); if (nickOk && age) save(); }}>
+        <NicknameField value={nickname} onChange={setNickname} onStatus={setNickOk} />
         <label className="check">
           <input type="checkbox" checked={age} onChange={(e) => setAge(e.target.checked)} />
           만 14세 이상입니다
         </label>
-        <p className="sub small">만 14세 미만은 가입할 수 없습니다.</p>
+        <p className="msg" role="status">{msg}</p>
         <div className="acts">
           <button className="link" type="button" onClick={() => supabase.auth.signOut()}>로그아웃</button>
-          <button className="pri" disabled={!ok}>시작하기</button>
+          <button className="pri" disabled={!nickOk || !age}>시작하기</button>
         </div>
+      </form>
+    </section>
+  );
+}
+
+/** 메인 홀: 방 코드를 입력해 대기실로 들어갑니다 */
+export function CodeEntry({ loggedIn, onLogin, onJoined }: { loggedIn: boolean; onLogin: () => void; onJoined: (id: string) => void }) {
+  const [code, setCode] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const join = async () => {
+    if (!loggedIn) return onLogin();
+    if (code.length < 6) return setMsg('방 코드 6자리를 입력해 주세요.');
+    setBusy(true);
+    setMsg('');
+    try {
+      const v = await api({ action: 'join', code });
+      onJoined(v.id);
+    } catch (e) {
+      setMsg(e instanceof ApiError ? e.message : '방에 들어가지 못했습니다.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="hall">
+      <h2>방 코드로 입장</h2>
+      <form className="field" onSubmit={(e) => { e.preventDefault(); join(); }}>
+        <input
+          className="code-in"
+          placeholder="ABC123"
+          maxLength={6}
+          value={code}
+          onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+          aria-label="방 코드"
+          autoCapitalize="characters"
+          spellCheck={false}
+        />
+        <button className="pri" disabled={busy}>{loggedIn ? '입장' : '로그인하고 입장'}</button>
       </form>
       <p className="msg" role="status">{msg}</p>
     </section>
   );
 }
 
-/** 초대 코드로 들어가기 */
-export function JoinScreen({ code, onJoined, onHome }: { code: string; onJoined: (id: string) => void; onHome: () => void }) {
-  const [msg, setMsg] = useState('');
-  useEffect(() => {
-    let live = true;
-    api({ action: 'join', code })
-      .then((v) => live && onJoined(v.id))
-      .catch((e) => live && setMsg(e instanceof ApiError ? e.message : '대국에 들어가지 못했습니다.'));
-    return () => { live = false; };
-  }, [code, onJoined]);
-  return (
-    <section className="login">
-      <h1>초대받은 대국</h1>
-      <p className="sub">{msg || '대국에 들어가는 중입니다…'}</p>
-      {msg && <div className="acts"><button onClick={onHome}>게임 목록</button></div>}
-    </section>
-  );
-}
-
-/** 온라인 대국 방: 상대를 기다리는 동안 초대 링크를 보여 주고, 시작하면 게임 화면을 띄웁니다 */
+/** 온라인 대국 방: 시작 전에는 대기실(방 코드, 참가자, 방장의 시작 버튼), 시작하면 게임 화면 */
 export function OnlineRoom({ id, onHome }: { id: string; onHome: () => void }) {
-  const { mv, match, error, resign } = useOnlineMatch(id);
+  const { mv, match, error, resign, start, leave, busy } = useOnlineMatch(id);
   const [sure, setSure] = useState(false);
-  const [copied, setCopied] = useState(false);
 
-  if (!mv || !match) return <p className="sub">{error || '대국을 불러오는 중입니다…'}</p>;
+  if (!mv || !match) return <p className="sub">{error || '방을 불러오는 중입니다…'}</p>;
   const game = gameOf(mv.game);
   if (!game) return <p className="sub">이 게임은 아직 화면이 없습니다.</p>;
 
   if (mv.status === 'waiting') {
-    const link = `${location.origin}${location.pathname}?join=${mv.inviteCode}`;
-    const copy = async () => {
-      try {
-        await navigator.clipboard.writeText(link);
-        setCopied(true);
-      } catch {
-        setCopied(false);
-      }
-    };
+    const full = mv.names[0] !== null && mv.names[1] !== null;
     return (
-      <section className="invite">
-        <h1>{game.name} · 친구 초대</h1>
-        <p className="sub">아래 링크를 친구에게 보내 주세요. 친구가 들어오면 바로 대국이 시작됩니다.</p>
-        <div className="invite-box">
-          <input readOnly value={link} aria-label="초대 링크" onFocus={(e) => e.target.select()} />
-          <button className="pri" onClick={copy}>{copied ? '복사했습니다' : '링크 복사'}</button>
+      <section className="lobby">
+        <p className="eyebrow">대기실 · {game.name}</p>
+        <div className="room-code">
+          <span>방 코드</span>
+          <strong>{mv.inviteCode}</strong>
         </div>
-        <p className="sub">초대 코드 <strong className="code">{mv.inviteCode}</strong></p>
-        <p className="sub wait">상대를 기다리는 중입니다…</p>
-        <div className="acts"><button onClick={() => resign().then(onHome)}>초대 취소</button></div>
+        <p className="sub">{mv.host ? '친구에게 방 코드를 알려 주세요. 친구가 메인 홀에서 코드를 입력하면 이 방에 들어옵니다.' : '방장이 시작하면 대국이 시작됩니다.'}</p>
+        <ul className="players">
+          {[0, 1].map((p) => (
+            <li key={p} className={`p${p} ${mv.names[p] ? '' : 'empty'}`}>
+              <span className="dot" />
+              <span className="nm">{mv.names[p] ?? '빈 자리 · 기다리는 중…'}</span>
+              {mv.names[p] && <small>{p === mv.seat ? '나' : '상대'}{p === 0 ? ' · 방장' : ''}</small>}
+            </li>
+          ))}
+        </ul>
+        <div className="acts">
+          <button onClick={() => leave().then(onHome)}>{mv.host ? '방 닫기' : '나가기'}</button>
+          {mv.host && (
+            <button className="pri" disabled={!full || busy} onClick={start}>
+              {full ? '대국 시작' : '상대를 기다리는 중'}
+            </button>
+          )}
+        </div>
         {error && <p className="msg">{error}</p>}
       </section>
     );
@@ -195,7 +344,7 @@ export function OnlineRoom({ id, onHome }: { id: string; onHome: () => void }) {
   );
 }
 
-const STATUS_TEXT: Record<MatchView['status'], string> = { waiting: '상대 기다리는 중', playing: '진행 중', over: '끝남', cancelled: '취소됨' };
+const STATUS_TEXT: Record<MatchView['status'], string> = { waiting: '대기실', playing: '진행 중', over: '끝남', cancelled: '취소됨' };
 
 /** 홈: 진행 중인 내 온라인 대국 */
 export function MyMatches({ profile, onOpen }: { profile: Profile; onOpen: (id: string) => void }) {

@@ -396,7 +396,7 @@ var ServiceError = class extends Error {
 var CODE_ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 function newInviteCode(rand = Math.random) {
   let s = "";
-  for (let i = 0; i < 8; i++) s += CODE_ABC[Math.floor(rand() * CODE_ABC.length)];
+  for (let i = 0; i < 6; i++) s += CODE_ABC[Math.floor(rand() * CODE_ABC.length)];
   return s;
 }
 function spec(game) {
@@ -426,13 +426,35 @@ async function createMatch(db, user, input, rand = Math.random) {
   return getMatchView(db, user, row.id);
 }
 async function joinMatch(db, user, code) {
-  const m = await db.getMatchByCode(code.trim().toUpperCase());
-  if (!m || m.status === "cancelled") throw new ServiceError("code", "초대 코드를 찾을 수 없습니다.", 404);
+  const m = await db.getMatchByCode(code.replace(/\s/g, "").toUpperCase());
+  if (!m || m.status !== "waiting") throw new ServiceError("code", "방 코드를 찾을 수 없습니다.", 404);
   if (seatOf(m, user) !== null) return getMatchView(db, user, m.id);
-  if (m.seat1 !== null) throw new ServiceError("full", "이미 두 사람이 모두 들어온 대국입니다.", 409);
-  if (!await db.takeSeat(m.id, 1, user)) throw new ServiceError("full", "이미 두 사람이 모두 들어온 대국입니다.", 409);
-  await db.updateMatch(m.id, { status: "playing", invite_code: null });
+  if (m.seat1 !== null) throw new ServiceError("full", "이미 두 사람이 모두 들어온 방입니다.", 409);
+  if (!await db.takeSeat(m.id, 1, user)) throw new ServiceError("full", "이미 두 사람이 모두 들어온 방입니다.", 409);
+  await db.updateMatch(m.id, {});
   return getMatchView(db, user, m.id);
+}
+async function startMatch(db, user, id) {
+  const m = await db.getMatch(id);
+  if (!m) throw new ServiceError("match", "방을 찾을 수 없습니다.", 404);
+  if (m.created_by !== user) throw new ServiceError("host", "방장만 시작할 수 있습니다.", 403);
+  if (m.status !== "waiting") throw new ServiceError("status", "이미 시작했거나 닫힌 방입니다.");
+  if (!m.seat1) throw new ServiceError("alone", "상대가 들어와야 시작할 수 있습니다.");
+  await db.updateMatch(id, { status: "playing", invite_code: null });
+  return getMatchView(db, user, id);
+}
+async function leaveMatch(db, user, id) {
+  const m = await db.getMatch(id);
+  if (!m) throw new ServiceError("match", "방을 찾을 수 없습니다.", 404);
+  const seat = seatOf(m, user);
+  if (seat === null) throw new ServiceError("seat", "이 방의 참가자가 아닙니다.", 403);
+  if (m.status !== "waiting") throw new ServiceError("status", "대국 중에는 기권으로 나갈 수 있습니다.");
+  if (m.created_by === user) {
+    await db.updateMatch(id, { status: "cancelled", invite_code: null });
+  } else {
+    await db.updateMatch(id, { seat1: null });
+  }
+  return null;
 }
 async function load(db, user, id) {
   const m = await db.getMatch(id);
@@ -460,10 +482,10 @@ async function toView(db, m, seat, def, state, moveCount) {
     toAct: toAct2,
     result: m.result ?? def.result(state),
     moveCount,
-    inviteCode: m.status === "waiting" && m.created_by === seatUser(m, seat) ? m.invite_code : null
+    inviteCode: m.status === "waiting" ? m.invite_code : null,
+    host: m.created_by === (seat === 0 ? m.seat0 : m.seat1)
   };
 }
-var seatUser = (m, seat) => seat === 0 ? m.seat0 : m.seat1;
 async function getMatchView(db, user, id) {
   const { m, seat, g, moves, state } = await load(db, user, id);
   return toView(db, m, seat, g.def, state, moves.length);
@@ -486,10 +508,6 @@ async function playMove(db, user, id, move) {
 }
 async function resign(db, user, id) {
   const { m, seat, g, state, moves } = await load(db, user, id);
-  if (m.status === "waiting") {
-    await db.updateMatch(id, { status: "cancelled", invite_code: null });
-    return toView(db, { ...m, status: "cancelled" }, seat, g.def, state, moves.length);
-  }
   if (m.status !== "playing") throw new ServiceError("status", "끝난 대국입니다.");
   const result = { winner: seat === 0 ? 1 : 0, reason: "resign" };
   await db.updateMatch(id, { status: "over", result });
@@ -556,6 +574,10 @@ Deno.serve(async (req) => {
         return json(await createMatch(db, user, { game: String(body.game), first: body.first, options: body.options ?? {} }));
       case "join":
         return json(await joinMatch(db, user, String(body.code ?? "")));
+      case "start":
+        return json(await startMatch(db, user, String(body.id)));
+      case "leave":
+        return json(await leaveMatch(db, user, String(body.id)));
       case "state":
         return json(await getMatchView(db, user, String(body.id)));
       case "play":
