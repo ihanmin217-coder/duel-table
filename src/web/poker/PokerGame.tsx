@@ -1,31 +1,29 @@
 import { useState } from 'react';
 import type { Seat } from '../../core/game.js';
 import {
-  oneTwoThreePoker, view, legalMoves, valueOf, key, BET_CAP, ROUNDS, REASON_TEXT,
-  type Combo, type PokerMove, type PokerReason, type PokerState, type RoundRecord, type GameRecord,
+  valueOf, key, BET_CAP, ROUNDS, REASON_TEXT,
+  type Combo, type PokerMove, type PokerReason, type PokerView, type RoundRecord, type GameRecord,
 } from '../../games/one-two-three-poker/engine.js';
-import { seatName, useMatch, type MatchSetup } from '../match.js';
+import type { Match } from '../match.js';
 
 const PLACES = ['백', '십', '일'];
 const fmt = (c: Combo | null) => (c ? c.join('') : '?');
 const said = (d: number[] | null) => (d ? `${d.join(', ')}을(를) 썼어` : '');
 const GAME_WHY: Record<GameRecord['reason'], string> = { chips: '칩이 더 많음', bankrupt: '상대 파산', tiebreak: '연장전 승리', draw: '무승부' };
 
-export function PokerGame({ setup, onRematch }: { setup: MatchSetup<unknown>; onRematch: () => void }) {
-  const m = useMatch(oneTwoThreePoker, setup);
-  const s = m.state as PokerState;
-  const humans = setup.seats.map((x, i) => (x.kind === 'human' ? i : -1)).filter((i) => i >= 0) as Seat[];
+export function PokerGame({ m, onRematch }: { m: Match; onRematch?: () => void }) {
+  const humans = m.humans;
   const [viewer, setViewer] = useState<Seat>(humans[0]);
   const [seenGames, setSeenGames] = useState(0);
-  const name = (p: Seat) => seatName(setup.seats, p);
+  const name = m.name;
 
   // 같은 기기 2인: 차례가 바뀌면 화면을 넘겨주기 전에 가립니다.
   const target = m.humanToAct[0] ?? viewer;
-  const handoff = humans.length === 2 && !s.over && target !== viewer;
-  const v = view(s, viewer);
+  const v = m.view(viewer) as PokerView;
+  const handoff = humans.length === 2 && !v.over && target !== viewer;
   const opp: Seat = viewer === 0 ? 1 : 0;
   const myTurn = m.humanToAct.includes(viewer);
-  const moves = myTurn ? legalMoves(s, viewer) : [];
+  const moves = (myTurn ? m.legal(viewer) : []) as PokerMove[];
   const newGame = v.games.length > seenGames ? v.games[seenGames] : null;
 
 
@@ -52,15 +50,15 @@ export function PokerGame({ setup, onRematch }: { setup: MatchSetup<unknown>; on
 
         <LastRound v={v} name={name} viewer={viewer} />
 
-        {s.over ? (
+        {v.over ? (
           <div className="banner">
-            <p className="status">{s.over.winner === null ? '무승부' : `${name(s.over.winner)} 최종 승리`}</p>
-            <div className="acts"><button className="pri" onClick={onRematch}>다시 하기</button></div>
+            <p className="status">{v.over.winner === null ? '무승부' : `${name(v.over.winner)} 최종 승리`}</p>
+            {onRematch && <div className="acts"><button className="pri" onClick={onRematch}>다시 하기</button></div>}
           </div>
         ) : handoff ? null : myTurn ? (
           v.phase === 'bet' ? <Betting v={v} moves={moves} act={(mv) => m.act(viewer, mv)} /> : <Submit v={v} moves={moves} act={(mv) => m.act(viewer, mv)} />
         ) : (
-          <p className="sub wait">{m.botThinking ? '봇이 생각하는 중입니다…' : '상대를 기다리는 중입니다…'}</p>
+          <p className="sub wait">{m.waiting}</p>
         )}
       </section>
 
@@ -92,7 +90,7 @@ export function PokerGame({ setup, onRematch }: { setup: MatchSetup<unknown>; on
   );
 }
 
-function Submit({ v, moves, act }: { v: ReturnType<typeof view>; moves: PokerMove[]; act: (m: PokerMove) => string | null }) {
+function Submit({ v, moves, act }: { v: PokerView; moves: PokerMove[]; act: (m: PokerMove) => void }) {
   const [pick, setPick] = useState<(number | null)[]>([null, null, null]);
   const [msg, setMsg] = useState('');
   const legal = new Set(moves.map((m) => (m.type === 'submit' ? key(m.combo) : '')));
@@ -121,7 +119,7 @@ function Submit({ v, moves, act }: { v: ReturnType<typeof view>; moves: PokerMov
       <p className="preview">{done ? valueOf(combo).toString().padStart(3, '0') : '___'}</p>
       <p className="msg">{msg || why}</p>
       <div className="acts">
-        <button className="pri" disabled={!ok} onClick={() => { const r = act({ type: 'submit', combo: [...combo] as Combo }); if (r) setMsg(REASON_TEXT[r as PokerReason]); else setPick([null, null, null]); }}>
+        <button className="pri" disabled={!ok} onClick={() => { act({ type: 'submit', combo: [...combo] as Combo }); setPick([null, null, null]); }}>
           뒷면으로 내기
         </button>
       </div>
@@ -129,7 +127,7 @@ function Submit({ v, moves, act }: { v: ReturnType<typeof view>; moves: PokerMov
   );
 }
 
-function Betting({ v, moves, act }: { v: ReturnType<typeof view>; moves: PokerMove[]; act: (m: PokerMove) => string | null }) {
+function Betting({ v, moves, act }: { v: PokerView; moves: PokerMove[]; act: (m: PokerMove) => void }) {
   const raises = moves.filter((m): m is { type: 'raise'; to: number } => m.type === 'raise').map((m) => m.to);
   const [to, setTo] = useState(raises[0] ?? 0);
   const me = v.seat!;
@@ -160,7 +158,7 @@ function Betting({ v, moves, act }: { v: ReturnType<typeof view>; moves: PokerMo
   );
 }
 
-function LastRound({ v, name, viewer }: { v: ReturnType<typeof view>; name: (p: Seat) => string; viewer: Seat }) {
+function LastRound({ v, name, viewer }: { v: PokerView; name: (p: Seat) => string; viewer: Seat }) {
   const r: RoundRecord | undefined = v.rounds[v.rounds.length - 1];
   if (!r || v.phase !== 'submit' || v.submitted[viewer]) return null;
   const who = r.winner === null ? '무승부' : `${name(r.winner)} 승리`;

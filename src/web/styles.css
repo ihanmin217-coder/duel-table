@@ -142,3 +142,31 @@ legend{font-weight:700;margin-bottom:6px}
 .src{color:var(--mute);font-size:14px}
 .src a{color:var(--blue)}
 .game-card .acts button{flex:1 1 auto}
+
+/* 로그인·초대·온라인 대국 */
+.login,.invite{max-width:460px;display:grid;gap:12px}
+.login h1,.invite h1{margin-bottom:4px}
+.acts.col{flex-direction:column;align-items:stretch}
+.acts button.google{background:#fff;color:#1f1f1f;border-color:#c7cddd}
+.acts button.kakao{background:#fee500;color:#191600;border-color:#fee500}
+.or{color:var(--mute);font-size:14px;margin:4px 0 0;display:flex;align-items:center;gap:10px}
+.or::before,.or::after{content:"";flex:1;border-top:1px solid var(--line)}
+.field,.invite-box{display:flex;gap:8px}
+.field input,.invite-box input{flex:1;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--paper);padding:0 12px}
+.field button,.invite-box button{min-height:44px;border-radius:10px;padding:0 16px;font-weight:600;border:1px solid transparent;white-space:nowrap}
+.check{display:flex;gap:8px;align-items:center;font-weight:600;margin-top:12px}
+.check input{width:20px;height:20px;accent-color:var(--band)}
+.small{font-size:13px;margin:0}
+button.link{background:none;border:0;color:var(--band);text-decoration:underline;padding:4px 0;justify-self:start;min-height:auto}
+.login .msg,.invite .msg{min-height:1.5em;margin:0;color:var(--ink)}
+.code{font-family:ui-monospace,monospace;letter-spacing:2px;font-size:18px}
+.online-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin-bottom:16px}
+.online-bar button{min-height:38px;border-radius:10px;border:1px solid var(--line);background:var(--paper);padding:0 14px;font-weight:600}
+.online-bar .acts{flex-wrap:nowrap}
+.online-bar button.danger,.acts button.danger{background:var(--red);border-color:var(--red);color:#fff}
+.mine{margin-bottom:24px}
+.mine h2{font-size:18px;margin:0 0 8px}
+.mine ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.mine li{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 14px}
+.mine li button{min-height:38px;border-radius:10px;border:0;background:var(--grad);color:#fff;padding:0 14px;font-weight:600}
+.top nav .acct{background:rgba(255,255,255,.06)}
