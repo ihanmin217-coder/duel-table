@@ -2,13 +2,13 @@
  * Supabase 서버 함수 'match'의 입구 (Deno). scripts/build-functions.mjs가 엔진과 함께 하나로 묶어
  * supabase/functions/match/index.js를 만듭니다.
  *
- * 요청: POST { action: 'create' | 'join' | 'start' | 'leave' | 'state' | 'play' | 'resign', ... }
+ * 요청: POST { action: 'create' | 'join' | 'start' | 'leave' | 'state' | 'play' | 'resign' | 'queue' | 'unqueue', ... }
  * 로그인한 사용자의 토큰(Authorization: Bearer)이 있어야 합니다.
  */
 // @ts-expect-error Deno에서 npm: 주소로 가져옵니다
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import type { RecordedMove } from '../core/game.js';
-import { createMatch, getMatchView, joinMatch, leaveMatch, playMove, resign, startMatch, ServiceError, type MatchRow, type Store } from './service.js';
+import { createMatch, getMatchView, joinMatch, leaveMatch, playMove, queueMatch, resign, startMatch, unqueueMatch, ServiceError, type MatchRow, type Store } from './service.js';
 
 declare const Deno: { env: { get(k: string): string | undefined }; serve(h: (r: Request) => Promise<Response>): void };
 
@@ -55,6 +55,11 @@ function supabaseStore(sb: any): Store {
       const rows = (await one(sb.from('profiles').select('id, nickname').in('id', ids))) as { id: string; nickname: string }[];
       return Object.fromEntries(rows.map((r) => [r.id, r.nickname]));
     },
+    tryPair: async (game, user, config, seed, time) =>
+      (await one(sb.rpc('try_pair', { p_game: game, p_user: user, p_config: config, p_seed: seed, p_time: time }))) as string | null,
+    unqueue: async (user) => {
+      await one(sb.from('match_queue').delete().eq('user_id', user));
+    },
   };
 }
 
@@ -74,7 +79,7 @@ Deno.serve(async (req: Request) => {
     const db = supabaseStore(sb);
     switch (body.action) {
       case 'create':
-        return json(await createMatch(db, user, { game: String(body.game), first: body.first, options: body.options ?? {} }));
+        return json(await createMatch(db, user, { game: String(body.game), first: body.first, options: body.options ?? {}, public: body.public === true, time: typeof body.time === 'string' ? body.time : 'none' }));
       case 'join':
         return json(await joinMatch(db, user, String(body.code ?? '')));
       case 'start':
@@ -87,6 +92,11 @@ Deno.serve(async (req: Request) => {
         return json(await playMove(db, user, String(body.id), body.move));
       case 'resign':
         return json(await resign(db, user, String(body.id)));
+      case 'queue':
+        return json(await queueMatch(db, user, String(body.game)));
+      case 'unqueue':
+        await unqueueMatch(db, user);
+        return json({ ok: true });
       default:
         return json({ error: 'action', message: '알 수 없는 요청입니다.' }, 400);
     }

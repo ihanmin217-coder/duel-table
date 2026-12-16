@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import type { MatchView } from '../../server/service.js';
+import { useEffect, useRef, useState } from 'react';
+import type { MatchView, TimeControl } from '../../server/service.js';
 import { GAMES, type GameEntry } from '../registry.js';
 import { api, ApiError, nicknameAvailable, supabase, type Profile } from './client.js';
 import { useOnlineMatch } from './useOnlineMatch.js';
@@ -273,7 +273,7 @@ export function CodeEntry({ loggedIn, onLogin, onJoined }: { loggedIn: boolean; 
 
 /** 온라인 대국 방: 시작 전에는 대기실(방 코드, 참가자, 방장의 시작 버튼), 시작하면 게임 화면 */
 export function OnlineRoom({ id, onHome }: { id: string; onHome: () => void }) {
-  const { mv, match, error, resign, start, leave, busy } = useOnlineMatch(id);
+  const { mv, match, error, resign, start, leave, busy, refresh } = useOnlineMatch(id);
   const [sure, setSure] = useState(false);
 
   if (!mv || !match) return <p className="sub">{error || '방을 불러오는 중입니다…'}</p>;
@@ -284,12 +284,12 @@ export function OnlineRoom({ id, onHome }: { id: string; onHome: () => void }) {
     const full = mv.names[0] !== null && mv.names[1] !== null;
     return (
       <section className="lobby">
-        <p className="eyebrow">대기실 · {game.name}</p>
+        <p className="eyebrow">대기실 · {game.name} · {mv.isPublic ? '공개 방' : '비공개 방'} · {timeLabel(mv.timeControl, mv.game)}</p>
         <div className="room-code">
           <span>방 코드</span>
           <strong>{mv.inviteCode}</strong>
         </div>
-        <p className="sub">{mv.host ? '친구에게 방 코드를 알려 주세요. 친구가 메인 홀에서 코드를 입력하면 이 방에 들어옵니다.' : '방장이 시작하면 대국이 시작됩니다.'}</p>
+        <p className="sub">{!mv.host ? '방장이 시작하면 대국이 시작됩니다.' : mv.isPublic ? '로비의 방 목록에 올라가 있습니다. 친구에게 방 코드를 알려 줘도 됩니다.' : '친구에게 방 코드를 알려 주세요. 친구가 메인 홀에서 코드를 입력하면 이 방에 들어옵니다.'}</p>
         <ul className="players">
           {[0, 1].map((p) => (
             <li key={p} className={`p${p} ${mv.names[p] ? '' : 'empty'}`}>
@@ -325,9 +325,18 @@ export function OnlineRoom({ id, onHome }: { id: string; onHome: () => void }) {
   return (
     <>
       <div className="online-bar">
-        <span>온라인 대국 · 상대 <strong>{mv.names[opp]}</strong></span>
+        <span>{mv.ranked ? <span className="badge">랭크전</span> : '온라인 대국'} · 상대 <strong>{mv.names[opp]}</strong></span>
+        {mv.ranked && mv.ratingChange && (
+          <span className={`delta ${mv.ratingChange[mv.seat] >= 0 ? 'up' : 'down'}`}>
+            레이팅 {mv.ratingChange[mv.seat] >= 0 ? '+' : ''}{mv.ratingChange[mv.seat]}
+          </span>
+        )}
+        <small className="tc">{timeLabel(mv.timeControl, mv.game)}</small>
         {mv.result?.reason === 'resign' && (
           <span className="status">{mv.result.winner === mv.seat ? `${mv.names[opp]} 님이 기권해 내가 이겼습니다` : '기권했습니다'}</span>
+        )}
+        {mv.result?.reason === 'timeout' && (
+          <span className="status">{mv.result.winner === mv.seat ? `${mv.names[opp]} 님의 시간이 다 되어 내가 이겼습니다` : mv.result.winner === null ? '두 사람 모두 시간이 다 되었습니다' : '시간이 다 되어 패배했습니다'}</span>
         )}
         {mv.status === 'playing' && (sure ? (
           <span className="acts">
@@ -338,6 +347,7 @@ export function OnlineRoom({ id, onHome }: { id: string; onHome: () => void }) {
           <button onClick={() => setSure(true)}>기권</button>
         ))}
       </div>
+      {mv.status === 'playing' && <Clocks mv={mv} onExpire={refresh} />}
       {error && <p className="msg">{error}</p>}
       <game.Component m={match} />
     </>
@@ -348,28 +358,307 @@ const STATUS_TEXT: Record<MatchView['status'], string> = { waiting: '대기실',
 
 /** 홈: 진행 중인 내 온라인 대국 */
 export function MyMatches({ profile, onOpen }: { profile: Profile; onOpen: (id: string) => void }) {
-  const [rows, setRows] = useState<{ id: string; game: string; status: MatchView['status']; seat0: string | null; seat1: string | null }[] | null>(null);
+  type Row = { id: string; game: string; status: MatchView['status']; seat0: string | null; seat1: string | null; time_control: TimeControl; deadline0: string | null; deadline1: string | null };
+  const [rows, setRows] = useState<Row[] | null>(null);
   useEffect(() => {
-    supabase
-      .from('matches')
-      .select('id, game, status, seat0, seat1')
-      .in('status', ['waiting', 'playing'])
-      .order('updated_at', { ascending: false })
-      .limit(10)
-      .then(({ data }) => setRows(data ?? []));
+    let live = true;
+    const load = () =>
+      supabase
+        .from('matches')
+        .select('id, game, status, seat0, seat1, time_control, deadline0, deadline1')
+        .in('status', ['waiting', 'playing'])
+        .or(`seat0.eq.${profile.id},seat1.eq.${profile.id}`)
+        .order('updated_at', { ascending: false })
+        .limit(20)
+        .then(({ data }) => live && setRows((data as Row[]) ?? []));
+    load();
+    const t = setInterval(load, 30000);
+    return () => { live = false; clearInterval(t); };
   }, [profile.id]);
-  if (!rows?.length) return null;
+  // 내 차례인 대국(마감이 걸린 대국)을 마감이 급한 순서로 위에 둡니다
+  const mine = (r: Row) => (r.seat0 === profile.id ? r.deadline0 : r.deadline1);
+  const theirs = (r: Row) => (r.seat0 === profile.id ? r.deadline1 : r.deadline0);
+  const sorted = [...(rows ?? [])].sort((a, b) => (mine(a) ? Date.parse(mine(a)!) : Infinity) - (mine(b) ? Date.parse(mine(b)!) : Infinity));
+  const note = (r: Row) => {
+    if (r.status !== 'playing') return STATUS_TEXT[r.status];
+    const d = mine(r);
+    if (d) return `내 차례 · ${fmtLeft(Date.parse(d) - Date.now())} 남음`;
+    if (theirs(r)) return '상대 차례';
+    return STATUS_TEXT[r.status];
+  };
+  if (!sorted.length) return null;
   return (
     <section className="mine">
       <h2>진행 중인 온라인 대국</h2>
       <ul>
-        {rows.map((r) => (
-          <li key={r.id}>
-            <span>{gameOf(r.game)?.name ?? r.game} · {STATUS_TEXT[r.status]}</span>
+        {sorted.map((r) => (
+          <li key={r.id} className={mine(r) ? 'my-turn' : ''}>
+            <span>{gameOf(r.game)?.name ?? r.game} · {r.time_control?.kind === 'async' ? '비동기 · ' : ''}{note(r)}</span>
             <button onClick={() => onOpen(r.id)}>이어서 하기</button>
           </li>
         ))}
       </ul>
     </section>
+  );
+}
+
+interface OpenRoom { id: string; code: string; host: string; config: Record<string, unknown>; time_control: TimeControl; created_at: string }
+
+const ago = (t: string) => {
+  const m = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000));
+  return m < 1 ? '방금' : m < 60 ? `${m}분 전` : `${Math.floor(m / 60)}시간 전`;
+};
+
+/** 게임 로비: 상대를 기다리는 공개 방 목록 (몇 초마다 새로 고침) */
+export function OpenRooms({ game, loggedIn, onLogin, onJoined }: { game: GameEntry; loggedIn: boolean; onLogin: () => void; onJoined: (id: string) => void }) {
+  const [rooms, setRooms] = useState<OpenRoom[] | null>(null);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState('');
+
+  useEffect(() => {
+    if (!loggedIn) return;
+    let live = true;
+    const load = async () => {
+      const { data, error } = await supabase.rpc('list_open_rooms', { game_id: game.id });
+      if (live && !error) setRooms(data as OpenRoom[]);
+    };
+    load();
+    const t = setInterval(load, 5000);
+    const onVisible = () => document.visibilityState === 'visible' && load();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { live = false; clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
+  }, [game.id, loggedIn]);
+
+  // 방 설정을 사람이 읽는 말로 (예: 3판 2선승)
+  const summary = (cfg: Record<string, unknown>) =>
+    game.options
+      .map((o) => o.choices.find((c) => c.value === String(cfg[o.key]))?.label)
+      .filter(Boolean)
+      .join(' · ');
+
+  const join = async (r: OpenRoom) => {
+    setBusy(r.id);
+    setMsg('');
+    try {
+      const v = await api({ action: 'join', code: r.code });
+      onJoined(v.id);
+    } catch (e) {
+      setMsg(e instanceof ApiError ? e.message : '방에 들어가지 못했습니다.');
+      setRooms((rs) => rs?.filter((x) => x.id !== r.id) ?? null);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  return (
+    <section className="rooms">
+      <h2>공개 방</h2>
+      {!loggedIn ? (
+        <div className="empty-box">
+          <p>로그인하면 상대를 기다리는 방을 보고 바로 들어갈 수 있습니다.</p>
+          <button className="pri" onClick={onLogin}>로그인</button>
+        </div>
+      ) : rooms === null ? (
+        <p className="sub">불러오는 중입니다…</p>
+      ) : rooms.length === 0 ? (
+        <div className="empty-box"><p>지금 열린 방이 없습니다. 왼쪽에서 공개 방을 만들어 보세요.</p></div>
+      ) : (
+        <ul>
+          {rooms.map((r) => (
+            <li key={r.id}>
+              <div>
+                <span><strong>{r.host}</strong> 님의 방</span>
+                <small>{[timeLabel(r.time_control, game.id), summary(r.config), ago(r.created_at)].filter(Boolean).join(' · ')}</small>
+              </div>
+              <button className="pri" disabled={!!busy} onClick={() => join(r)}>{busy === r.id ? '들어가는 중…' : '입장'}</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {msg && <p className="msg">{msg}</p>}
+    </section>
+  );
+}
+
+interface MyRating { rating: number; games: number; wins: number; losses: number; draws: number }
+interface BoardRow extends MyRating { nickname: string }
+
+/** 로비: 랜덤 매칭(랭크전)과 순위표 */
+export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEntry; profile: Profile | null; onLogin: () => void; onJoined: (id: string) => void }) {
+  const [mine, setMine] = useState<MyRating | null>(null);
+  const [board, setBoard] = useState<BoardRow[] | null>(null);
+  const [since, setSince] = useState<number | null>(null); // 매칭을 찾기 시작한 시각
+  const [now, setNow] = useState(Date.now());
+  const [msg, setMsg] = useState('');
+  const joined = useRef(onJoined);
+  joined.current = onJoined;
+
+  useEffect(() => {
+    if (!profile) return;
+    let live = true;
+    (async () => {
+      const [r, b] = await Promise.all([
+        supabase.from('ratings').select('rating, games, wins, losses, draws').eq('user_id', profile.id).eq('game', game.id).maybeSingle(),
+        supabase.rpc('leaderboard', { game_id: game.id }),
+      ]);
+      if (!live) return;
+      setMine((r.data as MyRating | null) ?? { rating: 1500, games: 0, wins: 0, losses: 0, draws: 0 });
+      if (!b.error) setBoard(b.data as BoardRow[]);
+    })();
+    return () => { live = false; };
+  }, [game.id, profile]);
+
+  // 찾는 동안 3초마다 서버에 물어봅니다. 서버는 이것으로 내가 아직 기다리는 중임을 압니다.
+  useEffect(() => {
+    if (since === null) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      try {
+        const r = await api<{ matched: string | null }>({ action: 'queue', game: game.id });
+        if (!live) return;
+        if (r.matched) {
+          setSince(null);
+          joined.current(r.matched);
+          return;
+        }
+      } catch (e) {
+        if (!live) return;
+        setMsg(e instanceof ApiError ? e.message : '매칭 서버에 연결하지 못했습니다.');
+        setSince(null);
+        return;
+      }
+      timer = setTimeout(tick, 3000);
+    };
+    tick();
+    const clock = setInterval(() => setNow(Date.now()), 1000);
+    const bye = () => { api({ action: 'unqueue' }).catch(() => {}); };
+    window.addEventListener('pagehide', bye);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      clearInterval(clock);
+      window.removeEventListener('pagehide', bye);
+      bye(); // 취소하거나 화면을 떠나면 대기열에서 빠집니다
+    };
+  }, [since, game.id]);
+
+  const startQueue = () => {
+    if (!profile) return onLogin();
+    setMsg('');
+    setNow(Date.now());
+    setSince(Date.now());
+  };
+  const cancel = () => {
+    setSince(null);
+  };
+
+  const secs = since === null ? 0 : Math.max(0, Math.floor((now - since) / 1000));
+  const record = (r: MyRating) => `${r.wins}승 ${r.losses}패${r.draws ? ` ${r.draws}무` : ''}`;
+
+  return (
+    <section className="ranked">
+      <div className="queue-box">
+        <h2>랜덤 매칭</h2>
+        <p className="sub">같은 게임을 기다리는 사람과 바로 대국합니다. 결과는 레이팅에 반영됩니다. 선은 무작위{game.options.length ? ', 설정은 기본값' : ''}이고 {game.id === 'one-two-three-poker' ? '턴당' : '한 수에'} 60초씩입니다.</p>
+        {profile && mine && (
+          <p className="my-rating">
+            내 레이팅 <strong>{mine.rating}</strong>
+            <small>{mine.games ? record(mine) : '아직 랭크전 기록이 없습니다'}</small>
+          </p>
+        )}
+        {since === null ? (
+          <button className="pri big" onClick={startQueue}>{profile ? '매칭 시작' : '로그인하고 매칭하기'}</button>
+        ) : (
+          <div className="searching">
+            <span className="dot" aria-hidden="true" />
+            <span>상대를 찾는 중… {Math.floor(secs / 60)}:{String(secs % 60).padStart(2, '0')}</span>
+            <button onClick={cancel}>취소</button>
+          </div>
+        )}
+        {msg && <p className="msg">{msg}</p>}
+      </div>
+      <div className="ladder">
+        <h2>순위표</h2>
+        {!profile ? (
+          <p className="sub">로그인하면 순위를 볼 수 있습니다.</p>
+        ) : board === null ? (
+          <p className="sub">불러오는 중입니다…</p>
+        ) : board.length === 0 ? (
+          <p className="sub">아직 랭크전 기록이 없습니다. 첫 번째 주인공이 되어 보세요.</p>
+        ) : (
+          <ol>
+            {board.slice(0, 10).map((r, i) => (
+              <li key={r.nickname} className={r.nickname === profile.nickname ? 'me' : ''}>
+                <span className="rank">{i + 1}</span>
+                <span className="who">{r.nickname}</span>
+                <span className="pts">{r.rating}</span>
+                <small>{record(r)}</small>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** 시간 규칙을 사람이 읽는 말로 */
+export function timeLabel(tc: TimeControl | null | undefined, game?: string): string {
+  if (!tc || tc.kind === 'none') return '시간 제한 없음';
+  if (tc.kind === 'move') return `${game === 'one-two-three-poker' ? '턴당' : '한 수'} ${tc.sec}초`;
+  if (tc.kind === 'total') return `각자 ${tc.sec / 60}분`;
+  return `비동기 · 한 수 ${tc.hours}시간`;
+}
+
+/** 남은 시간 표시: 1:05, 23시간 10분 */
+export function fmtLeft(ms: number): string {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  if (s >= 3600) return `${Math.floor(s / 3600)}시간 ${Math.floor((s % 3600) / 60)}분`;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** 대국 중 두 사람의 시계. 마감이 지나면 서버에 다시 물어 시간 초과를 확정합니다 */
+function Clocks({ mv, onExpire }: { mv: MatchView; onExpire: () => void }) {
+  const [now, setNow] = useState(Date.now());
+  const skew = useRef(0);
+  const fired = useRef('');
+  useEffect(() => {
+    if (mv.clock) skew.current = mv.clock.now - Date.now();
+  }, [mv]);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(t);
+  }, []);
+  const c = mv.clock;
+  const serverNowE = now + skew.current;
+  const expiredE = !!c && [0, 1].some((p) => c.deadline[p] !== null && c.deadline[p]! - serverNowE < -500);
+  const key = `${mv.moveCount}:${c?.deadline.join(',')}`;
+  useEffect(() => {
+    if (expiredE && fired.current !== key) {
+      fired.current = key;
+      onExpire();
+    }
+  }, [expiredE, key, onExpire]);
+  if (!c) return null;
+  const serverNow = now + skew.current;
+  const left = (p: number) => (c.deadline[p] !== null ? c.deadline[p]! - serverNow : c.bank[p]);
+  const opp = mv.seat === 0 ? 1 : 0;
+  const one = (p: number, who: string) => {
+    const l = left(p);
+    const run = c.deadline[p] !== null;
+    const low = run && l !== null && l < (mv.timeControl.kind === 'async' ? 3_600_000 : 10_000);
+    return (
+      <span className={`clock p${p} ${run ? 'run' : ''} ${low ? 'low' : ''}`}>
+        <small>{who}</small>
+        <strong>{l === null ? '–' : fmtLeft(l)}</strong>
+      </span>
+    );
+  };
+  return (
+    <div className="clocks" aria-label="남은 시간">
+      {one(mv.seat, '나')}
+      {one(opp, mv.names[opp] ?? '상대')}
+    </div>
   );
 }
