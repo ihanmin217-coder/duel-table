@@ -6,7 +6,10 @@ import { useOnlineMatch } from './useOnlineMatch.js';
 
 const gameOf = (id: string): GameEntry | undefined => GAMES.find((g) => g.id === id);
 
-/** 구글·카카오·이메일 인증코드 로그인 */
+/** 구글·카카오 로그인은 키를 설정한 뒤 true로 켭니다 (지금은 이메일 인증코드만) */
+const SOCIAL_LOGIN = false;
+
+/** 이메일 인증코드 로그인 (+ 나중에 구글·카카오) */
 export function LoginPanel({ note }: { note?: string }) {
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState(false);
@@ -42,11 +45,16 @@ export function LoginPanel({ note }: { note?: string }) {
     <section className="login">
       <h1>로그인</h1>
       {note && <p className="sub">{note}</p>}
-      <div className="acts col">
-        <button className="google" onClick={() => oauth('google')}>구글로 계속하기</button>
-        <button className="kakao" onClick={() => oauth('kakao')}>카카오로 계속하기</button>
-      </div>
-      <p className="or">또는 이메일 인증코드</p>
+      {SOCIAL_LOGIN && (
+        <>
+          <div className="acts col">
+            <button className="google" onClick={() => oauth('google')}>구글로 계속하기</button>
+            <button className="kakao" onClick={() => oauth('kakao')}>카카오로 계속하기</button>
+          </div>
+          <p className="or">또는 이메일 인증코드</p>
+        </>
+      )}
+      <p className="sub">이메일로 받은 인증코드를 입력하면 로그인됩니다. 처음이면 자동으로 가입됩니다.</p>
       {!sent ? (
         <form className="field" onSubmit={(e) => { e.preventDefault(); sendCode(); }}>
           <input type="email" autoComplete="email" placeholder="이메일 주소" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="이메일 주소" />
