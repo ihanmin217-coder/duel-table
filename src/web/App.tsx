@@ -4,6 +4,7 @@ import { GAMES, type GameEntry } from './registry.js';
 import { RulesDialog } from './rules/RulesDialog.js';
 import { useLocalMatch, type MatchSetup, type SeatKind } from './match.js';
 import { api, ApiError, supabase, useAuth, type Profile } from './online/client.js';
+import { ASYNC_GAMES } from '../server/service.js';
 import { CodeEntry, LoginPanel, MyMatches, NewPasswordPanel, OnlineRoom, OpenRooms, ProfileSetup, RankedPanel } from './online/screens.js';
 
 type Screen =
@@ -18,6 +19,7 @@ export interface OnlineStart {
   first: 'me' | 'opp' | 'random';
   options: Record<string, string>;
   public: boolean;
+  time: string;
 }
 
 /** 주소창: ?m=방. 새로고침해도 같은 방으로 돌아옵니다 */
@@ -44,9 +46,9 @@ export function App() {
     if (screen.kind === 'login' && auth.session && auth.profile) setScreen(screen.then);
   }, [screen, auth.session, auth.profile]);
 
-  const startOnline = async ({ game, first, options, public: isPublic }: OnlineStart): Promise<string | null> => {
+  const startOnline = async ({ game, first, options, public: isPublic, time }: OnlineStart): Promise<string | null> => {
     try {
-      const v = await api({ action: 'create', game: game.id, first, options, public: isPublic });
+      const v = await api({ action: 'create', game: game.id, first, options, public: isPublic, time });
       openRoom(v.id);
       return null;
     } catch (e) {
@@ -169,6 +171,10 @@ function GameLobby({
 }) {
   const [mode, setMode] = useState<'hot' | 'bot' | 'online'>('online');
   const [open, setOpen] = useState<'public' | 'private'>('public');
+  const [pace, setPace] = useState<'live' | 'async'>('live');
+  const [liveTime, setLiveTime] = useState('none');
+  const [asyncTime, setAsyncTime] = useState('a24');
+  const canAsync = ASYNC_GAMES.includes(game.id);
   const [level, setLevel] = useState<BotLevel>('normal');
   const [first, setFirst] = useState<'0' | '1' | 'R'>('R');
   const [extra, setExtra] = useState<Record<string, string>>(() => Object.fromEntries(game.options.map((o) => [o.key, o.choices[0].value])));
@@ -179,7 +185,7 @@ function GameLobby({
     if (mode === 'online') {
       if (!loggedIn) return onLogin();
       setBusy(true);
-      const err = await onStartOnline({ game, first: first === '0' ? 'me' : first === '1' ? 'opp' : 'random', options: extra, public: open === 'public' });
+      const err = await onStartOnline({ game, first: first === '0' ? 'me' : first === '1' ? 'opp' : 'random', options: extra, public: open === 'public', time: pace === 'async' && canAsync ? asyncTime : liveTime });
       setBusy(false);
       if (err) setMsg(err);
       return;
@@ -222,6 +228,31 @@ function GameLobby({
           choices={[{ value: 'public', label: '공개' }, { value: 'private', label: '비공개' }]}
         />
       )}
+      {mode === 'online' && canAsync && (
+        <Choice
+          label="대국 속도"
+          value={pace}
+          onChange={(v) => setPace(v as 'live' | 'async')}
+          choices={[{ value: 'live', label: '실시간' }, { value: 'async', label: '비동기 (친선)' }]}
+        />
+      )}
+      {mode === 'online' && (pace === 'live' || !canAsync) && (
+        <Choice
+          label="시간 제한"
+          grid
+          value={liveTime}
+          onChange={setLiveTime}
+          choices={[{ value: 'none', label: '없음' }, { value: 'm30', label: '한 수 30초' }, { value: 'm60', label: '한 수 60초' }, { value: 't3', label: '각자 3분' }, { value: 't10', label: '각자 10분' }]}
+        />
+      )}
+      {mode === 'online' && pace === 'async' && canAsync && (
+        <Choice
+          label="한 수 시간"
+          value={asyncTime}
+          onChange={setAsyncTime}
+          choices={[{ value: 'a12', label: '12시간' }, { value: 'a24', label: '24시간' }, { value: 'a72', label: '72시간' }]}
+        />
+      )}
       {mode === 'bot' && (
         <Choice label="봇 난이도" value={level} onChange={(v) => setLevel(v as BotLevel)} choices={[{ value: 'easy', label: '쉬움' }, { value: 'normal', label: '보통' }, { value: 'hard', label: '어려움' }]} />
       )}
@@ -234,7 +265,7 @@ function GameLobby({
       {game.options.map((o) => (
         <Choice key={o.key} label={o.label} value={extra[o.key]} onChange={(v) => setExtra({ ...extra, [o.key]: v })} choices={o.choices} />
       ))}
-      {mode === 'online' && <p className="sub">{!loggedIn ? '온라인 대국은 로그인한 뒤에 할 수 있습니다.' : open === 'public' ? '방을 만들면 이 로비의 방 목록에 올라가고, 방 코드도 생깁니다.' : '방을 만들면 대기실과 방 코드가 생깁니다. 친구가 메인 홀에서 코드를 입력하면 들어옵니다.'}</p>}
+      {mode === 'online' && <p className="sub">{!loggedIn ? '온라인 대국은 로그인한 뒤에 할 수 있습니다.' : pace === 'async' && canAsync ? '비동기 대국은 상대가 들어오는 즉시 시작합니다. 접속해 있지 않아도 되고, 정한 시간 안에 한 수씩 두면 됩니다. 시간을 넘기면 집니다.' : open === 'public' ? '방을 만들면 이 로비의 방 목록에 올라가고, 방 코드도 생깁니다.' : '방을 만들면 대기실과 방 코드가 생깁니다. 친구가 메인 홀에서 코드를 입력하면 들어옵니다.'}</p>}
       <div className="acts">
         <button onClick={onCancel}>게임 목록</button>
         <button className="pri" disabled={busy} onClick={start}>
@@ -249,11 +280,11 @@ function GameLobby({
   );
 }
 
-function Choice({ label, value, onChange, choices }: { label: string; value: string; onChange: (v: string) => void; choices: { value: string; label: string }[] }) {
+function Choice({ label, value, onChange, choices, grid }: { label: string; value: string; onChange: (v: string) => void; choices: { value: string; label: string }[]; grid?: boolean }) {
   return (
     <fieldset>
       <legend>{label}</legend>
-      <div className="opt">
+      <div className={grid ? 'opt grid3' : 'opt'}>
         {choices.map((c) => (
           <label key={c.value} className={value === c.value ? 'on' : ''}>
             <input type="radio" checked={value === c.value} onChange={() => onChange(c.value)} />

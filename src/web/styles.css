@@ -40,6 +40,9 @@ legend{font-weight:700;margin-bottom:6px}
 .opt label{flex:1 1 110px;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
 .opt label.on{border-color:var(--band);box-shadow:inset 0 0 0 1px var(--band)}
 .opt input{width:18px;height:18px;accent-color:var(--band)}
+.opt.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.opt.grid3 label{white-space:nowrap;padding:0 10px}
+@media (max-width:420px){.opt.grid3{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .game{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,350px);gap:28px;align-items:start}
 @media(max-width:820px){.game{grid-template-columns:minmax(0,1fr)}}
@@ -254,3 +257,15 @@ h2.sec{font-size:20px;margin:28px 0 12px}
 .badge{display:inline-block;background:var(--grad);color:#fff;border-radius:999px;padding:1px 10px;font-size:13px;font-weight:700}
 .delta{font-weight:700;font-variant-numeric:tabular-nums}
 .delta.up{color:var(--blue)}.delta.down{color:var(--red)}
+
+/* 시간 제한 */
+.online-bar .tc{color:var(--mute)}
+.clocks{display:flex;gap:10px;margin:-6px 0 14px}
+.clock{flex:1;display:flex;justify-content:space-between;align-items:baseline;gap:8px;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:8px 14px;opacity:.6}
+.clock small{color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.clock strong{font-size:22px;font-variant-numeric:tabular-nums;color:var(--pc)}
+.clock.run{opacity:1;border-color:var(--pc);box-shadow:inset 0 -3px 0 var(--pc)}
+.clock.low strong{color:var(--red);animation:pulse 1s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.clock.low strong{animation:none}}
+.mine li.my-turn{border-color:var(--band);box-shadow:inset 3px 0 0 var(--band)}
+.mine li.my-turn span{font-weight:600}

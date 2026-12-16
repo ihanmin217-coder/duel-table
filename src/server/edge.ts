@@ -55,8 +55,8 @@ function supabaseStore(sb: any): Store {
       const rows = (await one(sb.from('profiles').select('id, nickname').in('id', ids))) as { id: string; nickname: string }[];
       return Object.fromEntries(rows.map((r) => [r.id, r.nickname]));
     },
-    tryPair: async (game, user, config, seed) =>
-      (await one(sb.rpc('try_pair', { p_game: game, p_user: user, p_config: config, p_seed: seed }))) as string | null,
+    tryPair: async (game, user, config, seed, time) =>
+      (await one(sb.rpc('try_pair', { p_game: game, p_user: user, p_config: config, p_seed: seed, p_time: time }))) as string | null,
     unqueue: async (user) => {
       await one(sb.from('match_queue').delete().eq('user_id', user));
     },
@@ -79,7 +79,7 @@ Deno.serve(async (req: Request) => {
     const db = supabaseStore(sb);
     switch (body.action) {
       case 'create':
-        return json(await createMatch(db, user, { game: String(body.game), first: body.first, options: body.options ?? {}, public: body.public === true }));
+        return json(await createMatch(db, user, { game: String(body.game), first: body.first, options: body.options ?? {}, public: body.public === true, time: typeof body.time === 'string' ? body.time : 'none' }));
       case 'join':
         return json(await joinMatch(db, user, String(body.code ?? '')));
       case 'start':

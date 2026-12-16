@@ -386,6 +386,41 @@ var GAME_SPECS = {
 };
 
 // src/server/service.ts
+var TIME_PRESETS = {
+  none: { kind: "none" },
+  m30: { kind: "move", sec: 30 },
+  m60: { kind: "move", sec: 60 },
+  t3: { kind: "total", sec: 180 },
+  t10: { kind: "total", sec: 600 },
+  a12: { kind: "async", hours: 12 },
+  a24: { kind: "async", hours: 24 },
+  a72: { kind: "async", hours: 72 }
+};
+var RANKED_TIME = "m60";
+var ASYNC_GAMES = ["sudoku-duel"];
+function limitMs(tc, clock, seat) {
+  if (tc.kind === "move") return tc.sec * 1e3;
+  if (tc.kind === "async") return tc.hours * 36e5;
+  if (tc.kind === "total") return clock.bank[seat];
+  return Infinity;
+}
+function advanceClock(tc, clock, toAct2, mover, now) {
+  if (tc.kind === "none") return { clock: null, deadline0: null, deadline1: null };
+  const c = clock ? structuredClone(clock) : { since: [null, null], bank: tc.kind === "total" ? [tc.sec * 1e3, tc.sec * 1e3] : [0, 0] };
+  if (mover !== null && tc.kind === "total" && c.since[mover] !== null) c.bank[mover] = Math.max(0, c.bank[mover] - (now - c.since[mover]));
+  for (const p of [0, 1]) {
+    if (!toAct2.includes(p)) c.since[p] = null;
+    else if (c.since[p] === null || p === mover) c.since[p] = now;
+  }
+  const dl = (p) => c.since[p] === null ? null : new Date(c.since[p] + limitMs(tc, c, p)).toISOString();
+  return { clock: c, deadline0: dl(0), deadline1: dl(1) };
+}
+function timeoutResult(m, now) {
+  const d = [m.deadline0, m.deadline1].map((x) => x ? Date.parse(x) : Infinity);
+  if (Math.min(d[0], d[1]) >= now) return null;
+  const winner = d[0] < d[1] ? 1 : d[1] < d[0] ? 0 : null;
+  return { winner, reason: "timeout" };
+}
 var ServiceError = class extends Error {
   constructor(code, message, status = 400) {
     super(message);
@@ -413,6 +448,9 @@ async function createMatch(db, user, input, rand = Math.random) {
   const g = spec(input.game);
   const first = input.first === "me" ? 0 : input.first === "opp" ? 1 : rand() < 0.5 ? 0 : 1;
   const config = g.makeConfig(first, input.options ?? {});
+  const time = TIME_PRESETS[input.time ?? "none"];
+  if (!time) throw new ServiceError("time", "고를 수 없는 시간 규칙입니다.");
+  if (time.kind === "async" && !ASYNC_GAMES.includes(input.game)) throw new ServiceError("time", "이 게임은 비동기 대국을 열지 않습니다.");
   const row = await db.insertMatch({
     game: input.game,
     config,
@@ -422,6 +460,7 @@ async function createMatch(db, user, input, rand = Math.random) {
     invite_code: newInviteCode(rand),
     status: "waiting",
     is_public: input.public === true,
+    time_control: time,
     created_by: user
   });
   return getMatchView(db, user, row.id);
@@ -432,6 +471,7 @@ async function joinMatch(db, user, code) {
   if (seatOf(m, user) !== null) return getMatchView(db, user, m.id);
   if (m.seat1 !== null) throw new ServiceError("full", "이미 두 사람이 모두 들어온 방입니다.", 409);
   if (!await db.takeSeat(m.id, 1, user)) throw new ServiceError("full", "이미 두 사람이 모두 들어온 방입니다.", 409);
+  if (m.time_control.kind === "async") return begin(db, user, m);
   await db.updateMatch(m.id, {});
   return getMatchView(db, user, m.id);
 }
@@ -441,8 +481,13 @@ async function startMatch(db, user, id) {
   if (m.created_by !== user) throw new ServiceError("host", "방장만 시작할 수 있습니다.", 403);
   if (m.status !== "waiting") throw new ServiceError("status", "이미 시작했거나 닫힌 방입니다.");
   if (!m.seat1) throw new ServiceError("alone", "상대가 들어와야 시작할 수 있습니다.");
-  await db.updateMatch(id, { status: "playing", invite_code: null });
-  return getMatchView(db, user, id);
+  return begin(db, user, m);
+}
+async function begin(db, user, m) {
+  const g = spec(m.game);
+  const state = replay(g.def, m.config, m.seed, []);
+  await db.updateMatch(m.id, { status: "playing", invite_code: null, ...advanceClock(m.time_control, null, g.def.toAct(state), null, Date.now()) });
+  return getMatchView(db, user, m.id);
 }
 async function leaveMatch(db, user, id) {
   const m = await db.getMatch(id);
@@ -457,14 +502,27 @@ async function leaveMatch(db, user, id) {
   }
   return null;
 }
-async function load(db, user, id) {
-  const m = await db.getMatch(id);
+async function load(db, user, id, now = Date.now()) {
+  let m = await db.getMatch(id);
   if (!m) throw new ServiceError("match", "대국을 찾을 수 없습니다.", 404);
   const seat = seatOf(m, user);
   if (seat === null) throw new ServiceError("seat", "이 대국의 참가자가 아닙니다.", 403);
   const g = spec(m.game);
   const moves = await db.listMoves(id);
   const state = replay(g.def, m.config, m.seed, moves);
+  if (m.status === "playing") {
+    if (!m.clock && m.time_control.kind !== "none") {
+      const patch = advanceClock(m.time_control, null, g.def.toAct(state), null, now);
+      await db.updateMatch(id, patch);
+      m = { ...m, ...patch };
+    }
+    const timeout = timeoutResult(m, now);
+    if (timeout) {
+      const patch = { status: "over", result: timeout, deadline0: null, deadline1: null };
+      await db.updateMatch(id, patch);
+      m = (m.ranked ? await db.getMatch(id) : null) ?? { ...m, ...patch };
+    }
+  }
   return { m, seat, g, moves, state };
 }
 async function toView(db, m, seat, def, state, moveCount) {
@@ -487,7 +545,13 @@ async function toView(db, m, seat, def, state, moveCount) {
     host: m.created_by === (seat === 0 ? m.seat0 : m.seat1),
     isPublic: m.is_public,
     ranked: m.ranked,
-    ratingChange: m.rating_change ?? null
+    ratingChange: m.rating_change ?? null,
+    timeControl: m.time_control ?? { kind: "none" },
+    clock: m.status === "playing" && m.clock ? {
+      deadline: [m.deadline0, m.deadline1].map((d) => d ? Date.parse(d) : null),
+      bank: m.time_control.kind === "total" ? [0, 1].map((p) => m.clock.since[p] === null ? m.clock.bank[p] : null) : [null, null],
+      now: Date.now()
+    } : null
   };
 }
 async function getMatchView(db, user, id) {
@@ -504,7 +568,8 @@ async function playMove(db, user, id, move) {
     if (!await db.insertMove(id, moves.length, seat, move)) continue;
     const result = g.def.result(r.state);
     const patch = { move_count: moves.length + 1 };
-    if (result) Object.assign(patch, { status: "over", result });
+    if (result) Object.assign(patch, { status: "over", result, deadline0: null, deadline1: null });
+    else Object.assign(patch, advanceClock(m.time_control, m.clock, g.def.toAct(r.state), seat, Date.now()));
     await db.updateMatch(id, patch);
     const after = result && m.ranked ? await db.getMatch(id) ?? { ...m, ...patch } : { ...m, ...patch };
     return toView(db, after, seat, g.def, r.state, moves.length + 1);
@@ -515,14 +580,14 @@ async function resign(db, user, id) {
   const { m, seat, g, state, moves } = await load(db, user, id);
   if (m.status !== "playing") throw new ServiceError("status", "끝난 대국입니다.");
   const result = { winner: seat === 0 ? 1 : 0, reason: "resign" };
-  await db.updateMatch(id, { status: "over", result });
+  await db.updateMatch(id, { status: "over", result, deadline0: null, deadline1: null });
   const after = m.ranked ? await db.getMatch(id) ?? { ...m, status: "over", result } : { ...m, status: "over", result };
   return toView(db, after, seat, g.def, state, moves.length);
 }
 async function queueMatch(db, user, game, rand = Math.random) {
   const g = spec(game);
   const first = rand() < 0.5 ? 0 : 1;
-  const matched = await db.tryPair(game, user, g.makeConfig(first, {}), Math.floor(rand() * 2 ** 31));
+  const matched = await db.tryPair(game, user, g.makeConfig(first, {}), Math.floor(rand() * 2 ** 31), TIME_PRESETS[RANKED_TIME]);
   return { matched };
 }
 async function unqueueMatch(db, user) {
@@ -569,7 +634,7 @@ function supabaseStore(sb) {
       const rows = await one(sb.from("profiles").select("id, nickname").in("id", ids));
       return Object.fromEntries(rows.map((r) => [r.id, r.nickname]));
     },
-    tryPair: async (game, user, config, seed) => await one(sb.rpc("try_pair", { p_game: game, p_user: user, p_config: config, p_seed: seed })),
+    tryPair: async (game, user, config, seed, time) => await one(sb.rpc("try_pair", { p_game: game, p_user: user, p_config: config, p_seed: seed, p_time: time })),
     unqueue: async (user) => {
       await one(sb.from("match_queue").delete().eq("user_id", user));
     }
@@ -590,7 +655,7 @@ Deno.serve(async (req) => {
     const db = supabaseStore(sb);
     switch (body.action) {
       case "create":
-        return json(await createMatch(db, user, { game: String(body.game), first: body.first, options: body.options ?? {}, public: body.public === true }));
+        return json(await createMatch(db, user, { game: String(body.game), first: body.first, options: body.options ?? {}, public: body.public === true, time: typeof body.time === "string" ? body.time : "none" }));
       case "join":
         return json(await joinMatch(db, user, String(body.code ?? "")));
       case "start":
