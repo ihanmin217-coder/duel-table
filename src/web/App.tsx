@@ -5,6 +5,7 @@ import { RulesDialog } from './rules/RulesDialog.js';
 import { useLocalMatch, type MatchSetup, type SeatKind } from './match.js';
 import { api, ApiError, supabase, useAuth, type Profile } from './online/client.js';
 import { ReplayViewer } from './Replay.js';
+import { Tutorial } from './tutorial/Tutorial.js';
 import { ASYNC_GAMES, ASYNC_TIME_OPTIONS, LIVE_TIME_OPTIONS, TIME_PRESETS } from '../server/service.js';
 import { CodeEntry, LoginPanel, MyMatches, NewPasswordPanel, OnlineRoom, OpenRooms, ProfileSetup, RankedPanel, RecentMatches, SettingsPanel, timeLabel } from './online/screens.js';
 
@@ -14,7 +15,8 @@ type Screen =
   | { kind: 'play'; game: GameEntry; setup: MatchSetup<unknown>; key: number }
   | { kind: 'login'; then: Screen }
   | { kind: 'room'; id: string }
-  | { kind: 'settings' };
+  | { kind: 'settings' }
+  | { kind: 'tutorial'; game: GameEntry };
 
 export interface OnlineStart {
   game: GameEntry;
@@ -76,6 +78,7 @@ export function App() {
         loggedIn={!!auth.profile}
         profile={auth.profile}
         onRules={(tab) => setRules({ game: screen.game, tab })}
+        onTutorial={() => setScreen({ kind: 'tutorial', game: screen.game })}
         onJoined={openRoom}
         onLogin={() => setScreen({ kind: 'login', then: screen })}
         onCancel={home}
@@ -85,7 +88,16 @@ export function App() {
     );
   else if (screen.kind === 'play')
     body = <LocalTable key={screen.key} game={screen.game} setup={screen.setup} onRematch={() => setScreen({ ...screen, setup: { ...screen.setup, seed: Date.now() }, key: Date.now() })} />;
-  else if (screen.kind === 'settings')
+  else if (screen.kind === 'tutorial') {
+    const g = screen.game;
+    body = (
+      <Tutorial
+        game={g}
+        onClose={() => setScreen({ kind: 'setup', game: g })}
+        onBot={() => setScreen({ kind: 'play', game: g, key: Date.now(), setup: { config: g.makeConfig(Math.random() < 0.5 ? 0 : 1, Object.fromEntries(g.options.map((o) => [o.key, o.choices[0].value]))), seats: [{ kind: 'human' }, { kind: 'bot', level: 'easy' }], seed: Date.now() } })}
+      />
+    );
+  } else if (screen.kind === 'settings')
     body = auth.profile ? <SettingsPanel profile={auth.profile} onLogout={() => { supabase.auth.signOut(); home(); }} /> : <p className="sub">로그인이 필요합니다.</p>;
   else body = <OnlineRoom key={screen.id} id={screen.id} onHome={home} userId={auth.session?.user.id} />;
 
@@ -174,12 +186,13 @@ function Home({
 
 /** 게임별 로비: 규칙 보기, 새 게임(봇·같은 기기·온라인 방), 공개 방 목록 */
 function GameLobby({
-  game, loggedIn, profile, onRules, onJoined, onLogin, onStart, onStartOnline, onCancel,
+  game, loggedIn, profile, onRules, onTutorial, onJoined, onLogin, onStart, onStartOnline, onCancel,
 }: {
   game: GameEntry;
   loggedIn: boolean;
   profile: Profile | null;
   onRules: (tab: 'cards' | 'summary' | 'full') => void;
+  onTutorial: () => void;
   onJoined: (id: string) => void;
   onLogin: () => void;
   onStart: (s: MatchSetup<unknown>) => void;
@@ -222,6 +235,7 @@ function GameLobby({
         <h1>{game.name} 로비</h1>
         <p className="sub">{game.tagline}</p>
         <div className="rules-row">
+          <button className="pri" onClick={onTutorial}>튜토리얼</button>
           <button onClick={() => onRules('cards')}>규칙 카드</button>
           <button onClick={() => onRules('summary')}>규칙 요약</button>
           <button onClick={() => onRules('full')}>전체 규칙</button>
