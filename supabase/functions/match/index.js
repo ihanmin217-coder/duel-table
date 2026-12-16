@@ -485,7 +485,9 @@ async function toView(db, m, seat, def, state, moveCount) {
     moveCount,
     inviteCode: m.status === "waiting" ? m.invite_code : null,
     host: m.created_by === (seat === 0 ? m.seat0 : m.seat1),
-    isPublic: m.is_public
+    isPublic: m.is_public,
+    ranked: m.ranked,
+    ratingChange: m.rating_change ?? null
   };
 }
 async function getMatchView(db, user, id) {
@@ -504,7 +506,8 @@ async function playMove(db, user, id, move) {
     const patch = { move_count: moves.length + 1 };
     if (result) Object.assign(patch, { status: "over", result });
     await db.updateMatch(id, patch);
-    return toView(db, { ...m, ...patch }, seat, g.def, r.state, moves.length + 1);
+    const after = result && m.ranked ? await db.getMatch(id) ?? { ...m, ...patch } : { ...m, ...patch };
+    return toView(db, after, seat, g.def, r.state, moves.length + 1);
   }
   throw new ServiceError("busy", "잠시 후 다시 시도해 주세요.", 409);
 }
@@ -513,7 +516,17 @@ async function resign(db, user, id) {
   if (m.status !== "playing") throw new ServiceError("status", "끝난 대국입니다.");
   const result = { winner: seat === 0 ? 1 : 0, reason: "resign" };
   await db.updateMatch(id, { status: "over", result });
-  return toView(db, { ...m, status: "over", result }, seat, g.def, state, moves.length);
+  const after = m.ranked ? await db.getMatch(id) ?? { ...m, status: "over", result } : { ...m, status: "over", result };
+  return toView(db, after, seat, g.def, state, moves.length);
+}
+async function queueMatch(db, user, game, rand = Math.random) {
+  const g = spec(game);
+  const first = rand() < 0.5 ? 0 : 1;
+  const matched = await db.tryPair(game, user, g.makeConfig(first, {}), Math.floor(rand() * 2 ** 31));
+  return { matched };
+}
+async function unqueueMatch(db, user) {
+  await db.unqueue(user);
 }
 
 // src/server/edge.ts
@@ -555,6 +568,10 @@ function supabaseStore(sb) {
       if (!ids.length) return {};
       const rows = await one(sb.from("profiles").select("id, nickname").in("id", ids));
       return Object.fromEntries(rows.map((r) => [r.id, r.nickname]));
+    },
+    tryPair: async (game, user, config, seed) => await one(sb.rpc("try_pair", { p_game: game, p_user: user, p_config: config, p_seed: seed })),
+    unqueue: async (user) => {
+      await one(sb.from("match_queue").delete().eq("user_id", user));
     }
   };
 }
@@ -586,6 +603,11 @@ Deno.serve(async (req) => {
         return json(await playMove(db, user, String(body.id), body.move));
       case "resign":
         return json(await resign(db, user, String(body.id)));
+      case "queue":
+        return json(await queueMatch(db, user, String(body.game)));
+      case "unqueue":
+        await unqueueMatch(db, user);
+        return json({ ok: true });
       default:
         return json({ error: "action", message: "알 수 없는 요청입니다." }, 400);
     }

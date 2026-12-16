@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MatchView } from '../../server/service.js';
 import { GAMES, type GameEntry } from '../registry.js';
 import { api, ApiError, nicknameAvailable, supabase, type Profile } from './client.js';
@@ -325,7 +325,12 @@ export function OnlineRoom({ id, onHome }: { id: string; onHome: () => void }) {
   return (
     <>
       <div className="online-bar">
-        <span>온라인 대국 · 상대 <strong>{mv.names[opp]}</strong></span>
+        <span>{mv.ranked ? <span className="badge">랭크전</span> : '온라인 대국'} · 상대 <strong>{mv.names[opp]}</strong></span>
+        {mv.ranked && mv.ratingChange && (
+          <span className={`delta ${mv.ratingChange[mv.seat] >= 0 ? 'up' : 'down'}`}>
+            레이팅 {mv.ratingChange[mv.seat] >= 0 ? '+' : ''}{mv.ratingChange[mv.seat]}
+          </span>
+        )}
         {mv.result?.reason === 'resign' && (
           <span className="status">{mv.result.winner === mv.seat ? `${mv.names[opp]} 님이 기권해 내가 이겼습니다` : '기권했습니다'}</span>
         )}
@@ -448,6 +453,129 @@ export function OpenRooms({ game, loggedIn, onLogin, onJoined }: { game: GameEnt
         </ul>
       )}
       {msg && <p className="msg">{msg}</p>}
+    </section>
+  );
+}
+
+interface MyRating { rating: number; games: number; wins: number; losses: number; draws: number }
+interface BoardRow extends MyRating { nickname: string }
+
+/** 로비: 랜덤 매칭(랭크전)과 순위표 */
+export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEntry; profile: Profile | null; onLogin: () => void; onJoined: (id: string) => void }) {
+  const [mine, setMine] = useState<MyRating | null>(null);
+  const [board, setBoard] = useState<BoardRow[] | null>(null);
+  const [since, setSince] = useState<number | null>(null); // 매칭을 찾기 시작한 시각
+  const [now, setNow] = useState(Date.now());
+  const [msg, setMsg] = useState('');
+  const joined = useRef(onJoined);
+  joined.current = onJoined;
+
+  useEffect(() => {
+    if (!profile) return;
+    let live = true;
+    (async () => {
+      const [r, b] = await Promise.all([
+        supabase.from('ratings').select('rating, games, wins, losses, draws').eq('user_id', profile.id).eq('game', game.id).maybeSingle(),
+        supabase.rpc('leaderboard', { game_id: game.id }),
+      ]);
+      if (!live) return;
+      setMine((r.data as MyRating | null) ?? { rating: 1500, games: 0, wins: 0, losses: 0, draws: 0 });
+      if (!b.error) setBoard(b.data as BoardRow[]);
+    })();
+    return () => { live = false; };
+  }, [game.id, profile]);
+
+  // 찾는 동안 3초마다 서버에 물어봅니다. 서버는 이것으로 내가 아직 기다리는 중임을 압니다.
+  useEffect(() => {
+    if (since === null) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      try {
+        const r = await api<{ matched: string | null }>({ action: 'queue', game: game.id });
+        if (!live) return;
+        if (r.matched) {
+          setSince(null);
+          joined.current(r.matched);
+          return;
+        }
+      } catch (e) {
+        if (!live) return;
+        setMsg(e instanceof ApiError ? e.message : '매칭 서버에 연결하지 못했습니다.');
+        setSince(null);
+        return;
+      }
+      timer = setTimeout(tick, 3000);
+    };
+    tick();
+    const clock = setInterval(() => setNow(Date.now()), 1000);
+    const bye = () => { api({ action: 'unqueue' }).catch(() => {}); };
+    window.addEventListener('pagehide', bye);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      clearInterval(clock);
+      window.removeEventListener('pagehide', bye);
+      bye(); // 취소하거나 화면을 떠나면 대기열에서 빠집니다
+    };
+  }, [since, game.id]);
+
+  const startQueue = () => {
+    if (!profile) return onLogin();
+    setMsg('');
+    setNow(Date.now());
+    setSince(Date.now());
+  };
+  const cancel = () => {
+    setSince(null);
+  };
+
+  const secs = since === null ? 0 : Math.max(0, Math.floor((now - since) / 1000));
+  const record = (r: MyRating) => `${r.wins}승 ${r.losses}패${r.draws ? ` ${r.draws}무` : ''}`;
+
+  return (
+    <section className="ranked">
+      <div className="queue-box">
+        <h2>랜덤 매칭</h2>
+        <p className="sub">같은 게임을 기다리는 사람과 바로 대국합니다. 결과는 레이팅에 반영됩니다. 선은 무작위{game.options.length ? ', 설정은 기본값' : ''}으로 정합니다.</p>
+        {profile && mine && (
+          <p className="my-rating">
+            내 레이팅 <strong>{mine.rating}</strong>
+            <small>{mine.games ? record(mine) : '아직 랭크전 기록이 없습니다'}</small>
+          </p>
+        )}
+        {since === null ? (
+          <button className="pri big" onClick={startQueue}>{profile ? '매칭 시작' : '로그인하고 매칭하기'}</button>
+        ) : (
+          <div className="searching">
+            <span className="dot" aria-hidden="true" />
+            <span>상대를 찾는 중… {Math.floor(secs / 60)}:{String(secs % 60).padStart(2, '0')}</span>
+            <button onClick={cancel}>취소</button>
+          </div>
+        )}
+        {msg && <p className="msg">{msg}</p>}
+      </div>
+      <div className="board">
+        <h2>순위표</h2>
+        {!profile ? (
+          <p className="sub">로그인하면 순위를 볼 수 있습니다.</p>
+        ) : board === null ? (
+          <p className="sub">불러오는 중입니다…</p>
+        ) : board.length === 0 ? (
+          <p className="sub">아직 랭크전 기록이 없습니다. 첫 번째 주인공이 되어 보세요.</p>
+        ) : (
+          <ol>
+            {board.slice(0, 10).map((r, i) => (
+              <li key={r.nickname} className={r.nickname === profile.nickname ? 'me' : ''}>
+                <span className="rank">{i + 1}</span>
+                <span className="who">{r.nickname}</span>
+                <span className="pts">{r.rating}</span>
+                <small>{record(r)}</small>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
     </section>
   );
 }

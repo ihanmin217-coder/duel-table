@@ -52,7 +52,7 @@ export class ApiError extends Error {
 }
 
 /** 서버 함수 match 호출 */
-export async function api(body: Record<string, unknown>): Promise<MatchView> {
+export async function api<T = MatchView>(body: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.functions.invoke('match', { body });
   if (error) {
     let info: { error?: string; message?: string } | null = null;
@@ -63,7 +63,7 @@ export async function api(body: Record<string, unknown>): Promise<MatchView> {
     }
     throw new ApiError(info?.error ?? 'network', info?.message ?? '서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.');
   }
-  return data as MatchView;
+  return data as T;
 }
 
 /** 닉네임을 쓸 수 있는지 (2~16자, 다른 사람과 겹치지 않음. 대소문자는 같은 것으로 봅니다) */

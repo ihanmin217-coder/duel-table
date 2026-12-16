@@ -1,19 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import type { RecordedMove, Seat } from '../src/core/game.js';
-import { createMatch, joinMatch, getMatchView, leaveMatch, playMove, resign, startMatch, ServiceError, type MatchRow, type Store } from '../src/server/service.js';
+import { createMatch, joinMatch, getMatchView, leaveMatch, playMove, queueMatch, resign, startMatch, unqueueMatch, ServiceError, type MatchRow, type Store } from '../src/server/service.js';
 import { mulberry32 } from '../src/core/game.js';
 
 /** 메모리 저장소: 서버 함수의 Supabase 저장소와 같은 약속을 지킵니다 */
 function memStore(): Store & { moves: Map<string, RecordedMove<unknown>[]> } {
   const matches = new Map<string, MatchRow>();
   const moves = new Map<string, RecordedMove<unknown>[]>();
+  const queue: { user: string; game: string }[] = [];
   let n = 0;
   return {
     moves,
     async getMatch(id) { return structuredClone(matches.get(id) ?? null); },
     async getMatchByCode(code) { return structuredClone([...matches.values()].find((m) => m.invite_code === code) ?? null); },
     async insertMatch(row) {
-      const m: MatchRow = { ...row, id: `m${++n}`, result: null, move_count: 0 };
+      const m: MatchRow = { ranked: false, rating_change: null, ...row, id: `m${++n}`, result: null, move_count: 0 };
       matches.set(m.id, m);
       moves.set(m.id, []);
       return structuredClone(m);
@@ -34,6 +35,23 @@ function memStore(): Store & { moves: Map<string, RecordedMove<unknown>[]> } {
       return true;
     },
     async nicknames(ids) { return Object.fromEntries(ids.map((i) => [i, `닉-${i}`])); },
+    // DB의 try_pair와 같은 약속: 방금 짝지어진 대국이 있으면 그것, 기다리는 사람이 있으면 새 랭크전, 없으면 대기
+    async tryPair(game, user, config, seed) {
+      const mine = [...matches.values()].find((m) => m.ranked && m.status === 'playing' && m.game === game && (m.seat0 === user || m.seat1 === user));
+      if (mine) return mine.id;
+      const i = queue.findIndex((q) => q.game === game && q.user !== user);
+      if (i < 0) {
+        if (!queue.some((q) => q.user === user)) queue.push({ user, game });
+        return null;
+      }
+      const opp = queue[i].user;
+      queue.splice(0, queue.length, ...queue.filter((q) => q.user !== opp && q.user !== user));
+      const id = `m${++n}`;
+      matches.set(id, { id, game, config, seed, seat0: opp, seat1: user, invite_code: null, status: 'playing', is_public: false, ranked: true, rating_change: null, result: null, move_count: 0, created_by: opp });
+      moves.set(id, []);
+      return id;
+    },
+    async unqueue(user) { queue.splice(0, queue.length, ...queue.filter((q) => q.user !== user)); },
   };
 }
 
@@ -123,5 +141,24 @@ describe('온라인 대국 서비스', () => {
     const v = await resign(db, 'B', a.id);
     expect(v.result).toEqual({ winner: 0, reason: 'resign' });
     expect(v.status).toBe('over');
+  });
+
+  it('랜덤 매칭: 같은 게임을 기다리는 두 사람이 바로 랭크전을 시작합니다', async () => {
+    const db = memStore();
+    expect(await queueMatch(db, 'A', 'sudoku-duel')).toEqual({ matched: null });
+    expect(await queueMatch(db, 'C', 'one-two-three-poker')).toEqual({ matched: null }); // 다른 게임끼리는 안 묶임
+    expect(await queueMatch(db, 'A', 'sudoku-duel')).toEqual({ matched: null }); // 다시 불러도 혼자
+    const { matched } = await queueMatch(db, 'B', 'sudoku-duel');
+    expect(matched).not.toBeNull();
+    // 먼저 기다린 사람은 다음 확인 때 같은 대국을 받습니다
+    expect(await queueMatch(db, 'A', 'sudoku-duel')).toEqual({ matched });
+    const v = await getMatchView(db, 'A', matched!);
+    expect(v.status).toBe('playing');
+    expect(v.ranked).toBe(true);
+    expect(v.seat).toBe(0);
+    expect(v.inviteCode).toBeNull();
+    await unqueueMatch(db, 'C');
+    expect(await queueMatch(db, 'D', 'one-two-three-poker')).toEqual({ matched: null });
+    expect(await err(queueMatch(db, 'A', 'nope'))).toBe('game');
   });
 });

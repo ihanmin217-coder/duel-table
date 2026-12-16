@@ -18,6 +18,10 @@ export interface MatchRow {
   invite_code: string | null;
   status: 'waiting' | 'playing' | 'over' | 'cancelled';
   is_public: boolean;
+  /** 랜덤 매칭으로 만든 랭크전 */
+  ranked: boolean;
+  /** 랭크전이 끝난 뒤 좌석별 점수 변화 (DB 트리거가 채움) */
+  rating_change: number[] | null;
   result: GameResult | null;
   move_count: number;
   created_by: string;
@@ -27,7 +31,7 @@ export interface MatchRow {
 export interface Store {
   getMatch(id: string): Promise<MatchRow | null>;
   getMatchByCode(code: string): Promise<MatchRow | null>;
-  insertMatch(row: Omit<MatchRow, 'id' | 'result' | 'move_count'>): Promise<MatchRow>;
+  insertMatch(row: Omit<MatchRow, 'id' | 'result' | 'move_count' | 'ranked' | 'rating_change'>): Promise<MatchRow>;
   /** 빈 자리에 앉힙니다. 이미 차 있으면 false */
   takeSeat(id: string, seat: Seat, user: string): Promise<boolean>;
   updateMatch(id: string, patch: Partial<MatchRow>): Promise<void>;
@@ -35,6 +39,9 @@ export interface Store {
   /** n번째 수를 저장합니다. 같은 n이 이미 있으면(동시에 둔 경우) false */
   insertMove(id: string, n: number, seat: Seat, move: unknown): Promise<boolean>;
   nicknames(ids: string[]): Promise<Record<string, string>>;
+  /** 같은 게임을 기다리는 사람이 있으면 바로 랭크전을 만들어 id를 돌려주고, 없으면 대기열에 넣고 null */
+  tryPair(game: string, user: string, config: unknown, seed: number): Promise<string | null>;
+  unqueue(user: string): Promise<void>;
 }
 
 export class ServiceError extends Error {
@@ -63,6 +70,9 @@ export interface MatchView {
   host: boolean;
   /** 로비 방 목록에 보이는 공개 방인지 */
   isPublic: boolean;
+  ranked: boolean;
+  /** 랭크전이 끝난 뒤 [0번 좌석, 1번 좌석] 점수 변화 */
+  ratingChange: number[] | null;
 }
 
 const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -177,6 +187,8 @@ async function toView(db: Store, m: MatchRow, seat: Seat, def: (typeof GAME_SPEC
     inviteCode: m.status === 'waiting' ? m.invite_code : null,
     host: m.created_by === (seat === 0 ? m.seat0 : m.seat1),
     isPublic: m.is_public,
+    ranked: m.ranked,
+    ratingChange: m.rating_change ?? null,
   };
 }
 
@@ -198,7 +210,9 @@ export async function playMove(db: Store, user: string, id: string, move: unknow
     const patch: Partial<MatchRow> = { move_count: moves.length + 1 };
     if (result) Object.assign(patch, { status: 'over', result });
     await db.updateMatch(id, patch);
-    return toView(db, { ...m, ...patch }, seat, g.def, r.state, moves.length + 1);
+    // 랭크전이 끝났으면 DB가 계산한 점수 변화를 다시 읽어 옵니다
+    const after = result && m.ranked ? (await db.getMatch(id)) ?? { ...m, ...patch } : { ...m, ...patch };
+    return toView(db, after, seat, g.def, r.state, moves.length + 1);
   }
   throw new ServiceError('busy', '잠시 후 다시 시도해 주세요.', 409);
 }
@@ -209,5 +223,22 @@ export async function resign(db: Store, user: string, id: string): Promise<Match
   if (m.status !== 'playing') throw new ServiceError('status', '끝난 대국입니다.');
   const result: GameResult = { winner: seat === 0 ? 1 : 0, reason: 'resign' };
   await db.updateMatch(id, { status: 'over', result });
-  return toView(db, { ...m, status: 'over', result }, seat, g.def, state, moves.length);
+  const after = m.ranked ? (await db.getMatch(id)) ?? { ...m, status: 'over' as const, result } : { ...m, status: 'over' as const, result };
+  return toView(db, after, seat, g.def, state, moves.length);
+}
+
+/**
+ * 랜덤 매칭: 같은 게임을 기다리는 사람과 바로 랭크전을 시작합니다.
+ * 상대가 없으면 대기열에 남고, 화면이 몇 초마다 다시 불러 기다리는 중임을 알립니다.
+ * 랭크전은 기본 설정(선 무작위)으로만 합니다.
+ */
+export async function queueMatch(db: Store, user: string, game: string, rand: () => number = Math.random): Promise<{ matched: string | null }> {
+  const g = spec(game);
+  const first: Seat = rand() < 0.5 ? 0 : 1;
+  const matched = await db.tryPair(game, user, g.makeConfig(first, {}), Math.floor(rand() * 2 ** 31));
+  return { matched };
+}
+
+export async function unqueueMatch(db: Store, user: string): Promise<void> {
+  await db.unqueue(user);
 }

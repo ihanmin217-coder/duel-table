@@ -16,8 +16,8 @@ export interface GameEntry {
   id: string;
   name: string;
   players: string;
-  /** 게임 유형 (게임 선택 화면에 표시) */
-  genre: string;
+  /** 분류·메커니즘 키워드 (게임 선택 화면과 로비에 태그로 표시) */
+  tags: string[];
   length: string;
   tagline: string;
   rules: RuleBook;
@@ -35,7 +35,7 @@ export const GAMES: GameEntry[] = [
     id: 'sudoku-duel',
     name: '스도쿠 듀얼',
     players: '2인',
-    genre: '두뇌 퍼즐 대전',
+    tags: ['퍼즐', '추상 전략', '숫자 배치'],
     length: '약 40~45수',
     Art: SudokuArt,
     tagline: '내가 적은 숫자가 상대가 다음에 둘 구역을 정합니다. 줄을 완성하거나 상대를 질식시키면 승리.',
@@ -49,7 +49,7 @@ export const GAMES: GameEntry[] = [
     id: 'one-two-three-poker',
     name: '1·2·3 포커',
     players: '2인',
-    genre: '블러핑 카드 게임',
+    tags: ['블러핑', '카드', '베팅', '동시 선택'],
     length: '한 판 10라운드',
     Art: PokerArt,
     tagline: '세 장의 카드로 세 자리 숫자를 만들고, 쓴 숫자의 종류만 공개한 채 칩을 겁니다.',

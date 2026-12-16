@@ -4,7 +4,7 @@ import { GAMES, type GameEntry } from './registry.js';
 import { RulesDialog } from './rules/RulesDialog.js';
 import { useLocalMatch, type MatchSetup, type SeatKind } from './match.js';
 import { api, ApiError, supabase, useAuth, type Profile } from './online/client.js';
-import { CodeEntry, LoginPanel, MyMatches, NewPasswordPanel, OnlineRoom, OpenRooms, ProfileSetup } from './online/screens.js';
+import { CodeEntry, LoginPanel, MyMatches, NewPasswordPanel, OnlineRoom, OpenRooms, ProfileSetup, RankedPanel } from './online/screens.js';
 
 type Screen =
   | { kind: 'home' }
@@ -70,6 +70,7 @@ export function App() {
       <GameLobby
         game={screen.game}
         loggedIn={!!auth.profile}
+        profile={auth.profile}
         onRules={(tab) => setRules({ game: screen.game, tab })}
         onJoined={openRoom}
         onLogin={() => setScreen({ kind: 'login', then: screen })}
@@ -131,7 +132,7 @@ function Home({
       <div className="cards">
         {GAMES.map((g) => (
           <article key={g.id} className="game-card">
-            <span className="genre">{g.genre}</span>
+            <Tags tags={g.tags} />
             <h2>{g.name}</h2>
             <p className="meta">
               {g.players} · {g.length}
@@ -154,10 +155,11 @@ function Home({
 
 /** 게임별 로비: 규칙 보기, 새 게임(봇·같은 기기·온라인 방), 공개 방 목록 */
 function GameLobby({
-  game, loggedIn, onRules, onJoined, onLogin, onStart, onStartOnline, onCancel,
+  game, loggedIn, profile, onRules, onJoined, onLogin, onStart, onStartOnline, onCancel,
 }: {
   game: GameEntry;
   loggedIn: boolean;
+  profile: Profile | null;
   onRules: (tab: 'cards' | 'summary' | 'full') => void;
   onJoined: (id: string) => void;
   onLogin: () => void;
@@ -193,7 +195,7 @@ function GameLobby({
   return (
     <section className="lobby-page">
       <header className="lobby-head">
-        <span className="genre">{game.genre}</span>
+        <Tags tags={game.tags} />
         <h1>{game.name} 로비</h1>
         <p className="sub">{game.tagline}</p>
         <div className="rules-row">
@@ -202,6 +204,7 @@ function GameLobby({
           <button onClick={() => onRules('full')}>전체 규칙</button>
         </div>
       </header>
+      <RankedPanel game={game} profile={profile} onLogin={onLogin} onJoined={onJoined} />
       <div className="lobby-cols">
       <div className="setup">
       <h2>새 게임</h2>
@@ -259,5 +262,13 @@ function Choice({ label, value, onChange, choices }: { label: string; value: str
         ))}
       </div>
     </fieldset>
+  );
+}
+
+function Tags({ tags }: { tags: string[] }) {
+  return (
+    <ul className="tags" aria-label="게임 분류">
+      {tags.map((t) => <li key={t}>{t}</li>)}
+    </ul>
   );
 }
