@@ -8,7 +8,7 @@
 // @ts-expect-error Deno에서 npm: 주소로 가져옵니다
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import type { RecordedMove } from '../core/game.js';
-import { createMatch, getMatchView, joinMatch, leaveMatch, playMove, queueMatch, resign, startMatch, unqueueMatch, ServiceError, type MatchRow, type Store } from './service.js';
+import { createMatch, getMatchView, joinMatch, leaveMatch, playMove, queueMatch, replayMatch, resign, startMatch, unqueueMatch, ServiceError, type MatchRow, type Store } from './service.js';
 
 declare const Deno: { env: { get(k: string): string | undefined }; serve(h: (r: Request) => Promise<Response>): void };
 
@@ -92,6 +92,8 @@ Deno.serve(async (req: Request) => {
         return json(await playMove(db, user, String(body.id), body.move));
       case 'resign':
         return json(await resign(db, user, String(body.id)));
+      case 'replay':
+        return json(await replayMatch(db, user, String(body.id)));
       case 'queue':
         return json(await queueMatch(db, user, String(body.game)));
       case 'unqueue':

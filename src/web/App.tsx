@@ -4,15 +4,17 @@ import { GAMES, type GameEntry } from './registry.js';
 import { RulesDialog } from './rules/RulesDialog.js';
 import { useLocalMatch, type MatchSetup, type SeatKind } from './match.js';
 import { api, ApiError, supabase, useAuth, type Profile } from './online/client.js';
+import { ReplayViewer } from './Replay.js';
 import { ASYNC_GAMES, ASYNC_TIME_OPTIONS, LIVE_TIME_OPTIONS, TIME_PRESETS } from '../server/service.js';
-import { CodeEntry, LoginPanel, MyMatches, NewPasswordPanel, OnlineRoom, OpenRooms, ProfileSetup, RankedPanel, timeLabel } from './online/screens.js';
+import { CodeEntry, LoginPanel, MyMatches, NewPasswordPanel, OnlineRoom, OpenRooms, ProfileSetup, RankedPanel, RecentMatches, SettingsPanel, timeLabel } from './online/screens.js';
 
 type Screen =
   | { kind: 'home' }
   | { kind: 'setup'; game: GameEntry }
   | { kind: 'play'; game: GameEntry; setup: MatchSetup<unknown>; key: number }
   | { kind: 'login'; then: Screen }
-  | { kind: 'room'; id: string };
+  | { kind: 'room'; id: string }
+  | { kind: 'settings' };
 
 export interface OnlineStart {
   game: GameEntry;
@@ -83,7 +85,9 @@ export function App() {
     );
   else if (screen.kind === 'play')
     body = <LocalTable key={screen.key} game={screen.game} setup={screen.setup} onRematch={() => setScreen({ ...screen, setup: { ...screen.setup, seed: Date.now() }, key: Date.now() })} />;
-  else body = <OnlineRoom key={screen.id} id={screen.id} onHome={home} />;
+  else if (screen.kind === 'settings')
+    body = auth.profile ? <SettingsPanel profile={auth.profile} onLogout={() => { supabase.auth.signOut(); home(); }} /> : <p className="sub">로그인이 필요합니다.</p>;
+  else body = <OnlineRoom key={screen.id} id={screen.id} onHome={home} userId={auth.session?.user.id} />;
 
   return (
     <>
@@ -102,8 +106,8 @@ export function App() {
             )}
             {screen.kind !== 'home' && <button onClick={home}>게임 목록</button>}
             {auth.ready && (auth.session ? (
-              <button className="acct" onClick={() => { supabase.auth.signOut(); home(); }} title="로그아웃">
-                {auth.profile?.nickname ?? '내 계정'} · 로그아웃
+              <button className="acct" onClick={() => setScreen({ kind: 'settings' })} title="내 설정">
+                {auth.profile?.nickname ?? '내 계정'} · 설정
               </button>
             ) : (
               screen.kind !== 'login' && !needsLogin && <button onClick={() => setScreen({ kind: 'login', then: screen })}>로그인</button>
@@ -119,7 +123,19 @@ export function App() {
 
 function LocalTable({ game, setup, onRematch }: { game: GameEntry; setup: MatchSetup<unknown>; onRematch: () => void }) {
   const m = useLocalMatch(game.def, setup);
-  return <game.Component m={m} onRematch={onRematch} />;
+  const [frames, setFrames] = useState<unknown[] | null>(null);
+  if (frames) return <ReplayViewer game={game} frames={frames} name={m.name} seat={(m.humans[0] ?? 0) as Seat} onClose={() => setFrames(null)} />;
+  return (
+    <>
+      {m.over && (
+        <div className="online-bar">
+          <span>대국이 끝났습니다</span>
+          <button onClick={() => setFrames(m.frames())}>다시보기</button>
+        </div>
+      )}
+      <game.Component m={m} onRematch={onRematch} />
+    </>
+  );
 }
 
 function Home({
@@ -130,6 +146,7 @@ function Home({
       <h1>메인 홀</h1>
       <CodeEntry loggedIn={!!profile} onLogin={onLogin} onJoined={onOpen} />
       {profile && <MyMatches profile={profile} onOpen={onOpen} />}
+      {profile && <RecentMatches profile={profile} onOpen={onOpen} />}
       <h2 className="sec">어떤 게임을 할까요?</h2>
       <div className="cards">
         {GAMES.map((g) => (

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RecordedMove, Seat } from '../src/core/game.js';
-import { advanceClock, createMatch, joinMatch, getMatchView, leaveMatch, playMove, queueMatch, resign, startMatch, unqueueMatch, ServiceError, type MatchRow, type Store } from '../src/server/service.js';
+import { advanceClock, createMatch, replayMatch, joinMatch, getMatchView, leaveMatch, playMove, queueMatch, resign, startMatch, unqueueMatch, ServiceError, type MatchRow, type Store } from '../src/server/service.js';
 import { mulberry32 } from '../src/core/game.js';
 
 /** 메모리 저장소: 서버 함수의 Supabase 저장소와 같은 약속을 지킵니다 */
@@ -131,6 +131,11 @@ describe('온라인 대국 서비스', () => {
     const end = await getMatchView(db, 'A', a.id);
     expect(end.status).toBe('over');
     expect(end.result).not.toBeNull();
+    // 다시보기: 수마다 한 장면, 상대가 접은(폴드) 카드는 끝까지 보이지 않음
+    const rp = await replayMatch(db, 'A', a.id);
+    expect(rp.frames.length).toBe(end.moveCount + 1);
+    for (const f of rp.frames as { rounds: { combos: unknown[]; shown: boolean }[] }[]) for (const r of f.rounds) if (!r.shown) expect(r.combos[1]).toBeNull();
+    expect(rp.frames[rp.frames.length - 1]).toEqual(end.view);
   });
 
   it('기권하면 상대 승리로 끝납니다', async () => {

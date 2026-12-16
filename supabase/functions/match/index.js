@@ -601,6 +601,25 @@ async function queueMatch(db, user, game, rand = Math.random) {
 async function unqueueMatch(db, user) {
   await db.unqueue(user);
 }
+async function replayMatch(db, user, id) {
+  const m = await db.getMatch(id);
+  if (!m) throw new ServiceError("match", "대국을 찾을 수 없습니다.", 404);
+  const seat = seatOf(m, user);
+  if (seat === null) throw new ServiceError("seat", "이 대국의 참가자가 아닙니다.", 403);
+  if (m.status !== "over") throw new ServiceError("status", "끝난 대국만 다시 볼 수 있습니다.");
+  const g = spec(m.game);
+  const moves = await db.listMoves(id);
+  let state = replay(g.def, m.config, m.seed, []);
+  const frames = [g.def.view(state, seat)];
+  for (const mv of moves) {
+    const r = g.def.play(state, mv.seat, mv.move);
+    if (!r.ok) break;
+    state = r.state;
+    frames.push(g.def.view(state, seat));
+  }
+  const nick = await db.nicknames([m.seat0, m.seat1].filter((x) => !!x));
+  return { game: m.game, seat, names: [m.seat0, m.seat1].map((u) => u ? nick[u] ?? "이름 없음" : null), frames, result: m.result };
+}
 
 // src/server/edge.ts
 var CORS = {
@@ -676,6 +695,8 @@ Deno.serve(async (req) => {
         return json(await playMove(db, user, String(body.id), body.move));
       case "resign":
         return json(await resign(db, user, String(body.id)));
+      case "replay":
+        return json(await replayMatch(db, user, String(body.id)));
       case "queue":
         return json(await queueMatch(db, user, String(body.game)));
       case "unqueue":

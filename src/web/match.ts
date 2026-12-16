@@ -34,21 +34,26 @@ export interface Match {
   /** 서버에 보내는 중 */
   busy?: boolean;
   online?: boolean;
+  /** 다시보기 중 (조작 없음) */
+  replay?: boolean;
 }
 
 const BOT_DELAY_MS = 450;
 
-export function useLocalMatch(def: AnyGame, setup: MatchSetup<unknown>): Match {
+export function useLocalMatch(def: AnyGame, setup: MatchSetup<unknown>): Match & { over: boolean; frames: () => unknown[] } {
   const rng = useMemo(() => mulberry32(setup.seed ^ 0x5bd1e995), [setup.seed]);
   const [state, setState] = useState(() => def.init(setup.config, mulberry32(setup.seed)));
   const stateRef = useRef(state);
   stateRef.current = state;
+  // 다시보기용: 한 수마다 상태를 남깁니다
+  const history = useRef<unknown[]>([state]);
 
   const act = useCallback(
     (seat: Seat, move: unknown) => {
       const r = def.play(stateRef.current, seat, move);
       if (!r.ok) return;
       stateRef.current = r.state;
+      history.current.push(r.state);
       setState(r.state);
     },
     [def],
@@ -77,7 +82,13 @@ export function useLocalMatch(def: AnyGame, setup: MatchSetup<unknown>): Match {
     humanToAct: toAct.filter((s) => setup.seats[s]?.kind === 'human'),
     waiting: botSeat !== undefined ? '봇이 생각하는 중입니다…' : '상대를 기다리는 중입니다…',
     name: (seat) => seatName(setup.seats, seat),
-  };
+    over: def.result(state) !== null,
+    frames: () => {
+      // 같은 기기 2인은 파랑 시점, 봇 대전은 내 시점으로 봅니다
+      const me = (humans[0] ?? 0) as Seat;
+      return history.current.map((st) => def.view(st, me));
+    },
+  } as Match & { over: boolean; frames: () => unknown[] };
 }
 
 export function seatName(seats: SeatKind[], seat: Seat): string {

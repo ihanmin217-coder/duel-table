@@ -3,6 +3,9 @@ import type { MatchView, TimeControl } from '../../server/service.js';
 import { GAMES, type GameEntry } from '../registry.js';
 import { api, ApiError, nicknameAvailable, supabase, type Profile } from './client.js';
 import { useOnlineMatch } from './useOnlineMatch.js';
+import { ReplayViewer } from '../Replay.js';
+import type { Seat } from '../../core/game.js';
+import { disablePush, enablePush, pushEnabled, pushSupported } from './notify.js';
 
 const gameOf = (id: string): GameEntry | undefined => GAMES.find((g) => g.id === id);
 
@@ -272,9 +275,11 @@ export function CodeEntry({ loggedIn, onLogin, onJoined }: { loggedIn: boolean; 
 }
 
 /** 온라인 대국 방: 시작 전에는 대기실(방 코드, 참가자, 방장의 시작 버튼), 시작하면 게임 화면 */
-export function OnlineRoom({ id, onHome }: { id: string; onHome: () => void }) {
+export function OnlineRoom({ id, onHome, userId }: { id: string; onHome: () => void; userId?: string }) {
   const { mv, match, error, resign, start, leave, busy, refresh } = useOnlineMatch(id);
   const [sure, setSure] = useState(false);
+  const [frames, setFrames] = useState<unknown[] | null>(null);
+  const [rpBusy, setRpBusy] = useState(false);
 
   if (!mv || !match) return <p className="sub">{error || '방을 불러오는 중입니다…'}</p>;
   const game = gameOf(mv.game);
@@ -322,6 +327,16 @@ export function OnlineRoom({ id, onHome }: { id: string; onHome: () => void }) {
   }
 
   const opp = mv.seat === 0 ? 1 : 0;
+  if (frames) return <ReplayViewer game={game} frames={frames} name={match.name} seat={mv.seat as Seat} onClose={() => setFrames(null)} />;
+  const openReplay = async () => {
+    setRpBusy(true);
+    try {
+      const r = await api<{ frames: unknown[] }>({ action: 'replay', id });
+      setFrames(r.frames);
+    } catch { /* 아래 오류 줄에 표시하지 않고 버튼만 되살립니다 */ } finally {
+      setRpBusy(false);
+    }
+  };
   return (
     <>
       <div className="online-bar">
@@ -332,12 +347,14 @@ export function OnlineRoom({ id, onHome }: { id: string; onHome: () => void }) {
           </span>
         )}
         <small className="tc">{timeLabel(mv.timeControl, mv.game)}</small>
+        <OppVacation mv={mv} />
         {mv.result?.reason === 'resign' && (
           <span className="status">{mv.result.winner === mv.seat ? `${mv.names[opp]} 님이 기권해 내가 이겼습니다` : '기권했습니다'}</span>
         )}
         {mv.result?.reason === 'timeout' && (
           <span className="status">{mv.result.winner === mv.seat ? `${mv.names[opp]} 님의 시간이 다 되어 내가 이겼습니다` : mv.result.winner === null ? '두 사람 모두 시간이 다 되었습니다' : '시간이 다 되어 패배했습니다'}</span>
         )}
+        {mv.status === 'over' && <button disabled={rpBusy} onClick={openReplay}>{rpBusy ? '불러오는 중…' : '다시보기'}</button>}
         {mv.status === 'playing' && (sure ? (
           <span className="acts">
             <button onClick={() => setSure(false)}>계속 두기</button>
@@ -348,6 +365,7 @@ export function OnlineRoom({ id, onHome }: { id: string; onHome: () => void }) {
         ))}
       </div>
       {mv.status === 'playing' && <Clocks mv={mv} onExpire={refresh} />}
+      {userId && <PushHint mv={mv} userId={userId} />}
       {error && <p className="msg">{error}</p>}
       <game.Component m={match} />
     </>
@@ -660,5 +678,187 @@ function Clocks({ mv, onExpire }: { mv: MatchView; onExpire: () => void }) {
       {one(mv.seat, '나')}
       {one(opp, mv.names[opp] ?? '상대')}
     </div>
+  );
+}
+
+interface Settings { notify_email: boolean; vacation_until: string | null; vacation_year: number | null; vacation_days_used: number }
+const VACATION_BUDGET = 30;
+const fmtDate = (t: string) => new Date(t).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+/** 내 설정: 알림, 휴가, 로그아웃 */
+export function SettingsPanel({ profile, onLogout }: { profile: Profile; onLogout: () => void }) {
+  const [s, setS] = useState<Settings | null>(null);
+  const [push, setPush] = useState<boolean | null>(null);
+  const [days, setDays] = useState('3');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    const { data } = await supabase.from('user_settings').select('notify_email, vacation_until, vacation_year, vacation_days_used').eq('user_id', profile.id).maybeSingle();
+    setS((data as Settings | null) ?? { notify_email: false, vacation_until: null, vacation_year: null, vacation_days_used: 0 });
+  };
+  useEffect(() => {
+    load();
+    pushEnabled().then(setPush);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile.id]);
+
+  const run = async (f: () => Promise<string | null | void>) => {
+    setBusy(true);
+    setMsg('');
+    try {
+      const err = await f();
+      if (err) setMsg(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!s) return <p className="sub">불러오는 중입니다…</p>;
+  const year = Number(new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Asia/Seoul' }).format(new Date()));
+  const used = s.vacation_year === year ? s.vacation_days_used : 0;
+  const onVacation = !!s.vacation_until && Date.parse(s.vacation_until) > Date.now();
+  const left = VACATION_BUDGET - used;
+
+  return (
+    <section className="settings">
+      <h1>내 설정</h1>
+      <p className="sub">{profile.nickname} 님의 계정입니다.</p>
+
+      <div className="set-card">
+        <h2>내 차례 알림</h2>
+        <p className="sub">비동기 대국에서 내 차례가 오면, 그리고 마감 3시간 전에 한 번 더 알려 드립니다.</p>
+        <div className="set-row">
+          <div>
+            <strong>이 기기에서 알림 받기</strong>
+            <small>{!pushSupported() ? '이 브라우저는 웹 푸시를 지원하지 않습니다.' : push ? '켜져 있습니다. 기기마다 따로 켭니다.' : '꺼져 있습니다.'}</small>
+          </div>
+          {pushSupported() && (
+            <button className={push ? '' : 'pri'} disabled={busy || push === null} onClick={() => run(async () => {
+              if (push) { await disablePush(); setPush(false); return; }
+              const err = await enablePush(profile.id);
+              setPush(!err);
+              return err;
+            })}>{push ? '끄기' : '켜기'}</button>
+          )}
+        </div>
+        <div className="set-row">
+          <div>
+            <strong>이메일로도 받기</strong>
+            <small>가입한 이메일 주소로 보냅니다.</small>
+          </div>
+          <button className={s.notify_email ? '' : 'pri'} disabled={busy} onClick={() => run(async () => {
+            const { error } = await supabase.rpc('set_notify_email', { on_off: !s.notify_email });
+            if (error) return '설정을 바꾸지 못했습니다.';
+            await load();
+          })}>{s.notify_email ? '끄기' : '켜기'}</button>
+        </div>
+      </div>
+
+      <div className="set-card">
+        <h2>휴가 모드</h2>
+        <p className="sub">휴가 중에는 내 차례인 비동기 대국의 마감이 휴가가 끝난 뒤까지 늘어납니다. 한 번에 최대 14일, 1년에 모두 {VACATION_BUDGET}일까지 쓸 수 있습니다. 실시간 대국에는 적용되지 않습니다.</p>
+        {onVacation ? (
+          <div className="set-row">
+            <div>
+              <strong>휴가 중입니다</strong>
+              <small>{fmtDate(s.vacation_until!)}까지 · 일찍 끝내도 쓴 날은 돌아오지 않습니다</small>
+            </div>
+            <button disabled={busy} onClick={() => run(async () => {
+              const { error } = await supabase.rpc('set_vacation', { days: 0 });
+              if (error) return '휴가를 끝내지 못했습니다.';
+              await load();
+            })}>휴가 끝내기</button>
+          </div>
+        ) : (
+          <div className="set-row">
+            <div>
+              <strong>올해 남은 휴가 {left}일</strong>
+              <small>오늘부터 며칠 쉴지 고르세요.</small>
+            </div>
+            <span className="acts">
+              <select value={days} onChange={(e) => setDays(e.target.value)} aria-label="휴가 일수">
+                {Array.from({ length: Math.min(14, left) }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d}일</option>)}
+              </select>
+              <button className="pri" disabled={busy || left <= 0} onClick={() => run(async () => {
+                const { error } = await supabase.rpc('set_vacation', { days: Number(days) });
+                if (error) return error.message.includes('budget') ? '올해 쓸 수 있는 휴가를 넘었습니다.' : '휴가를 시작하지 못했습니다.';
+                await load();
+              })}>휴가 시작</button>
+            </span>
+          </div>
+        )}
+      </div>
+
+      {msg && <p className="msg">{msg}</p>}
+      <div className="acts"><button onClick={onLogout}>로그아웃</button></div>
+    </section>
+  );
+}
+
+/** 대국 중 상대가 휴가 중이면 알려 줍니다 (비동기 대국) */
+function OppVacation({ mv }: { mv: MatchView }) {
+  const [until, setUntil] = useState<string | null>(null);
+  useEffect(() => {
+    if (mv.timeControl.kind !== 'async') return;
+    supabase.rpc('match_vacations', { match_id: mv.id }).then(({ data }) => {
+      const row = (data as { seat: number; vacation_until: string }[] | null)?.find((r) => r.seat !== mv.seat);
+      setUntil(row?.vacation_until ?? null);
+    });
+  }, [mv.id, mv.seat, mv.timeControl.kind, mv.moveCount]);
+  if (!until) return null;
+  return <small className="vac">상대 휴가 중 · {fmtDate(until)}까지</small>;
+}
+
+/** 비동기 대국에서 알림이 꺼져 있으면 켜자고 권합니다 */
+function PushHint({ mv, userId }: { mv: MatchView; userId: string }) {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [msg, setMsg] = useState('');
+  useEffect(() => { pushEnabled().then(setOn); }, []);
+  if (mv.timeControl.kind !== 'async' || mv.status !== 'playing' || on !== false || !pushSupported()) return null;
+  return (
+    <div className="push-hint">
+      <span>내 차례가 오면 알림을 받을까요?</span>
+      <button className="pri" onClick={async () => { const e = await enablePush(userId); setOn(!e); setMsg(e ?? ''); }}>알림 켜기</button>
+      {msg && <small>{msg}</small>}
+    </div>
+  );
+}
+
+/** 홈: 최근에 끝난 내 온라인 대국 (다시보기) */
+export function RecentMatches({ profile, onOpen }: { profile: Profile; onOpen: (id: string) => void }) {
+  type Row = { id: string; game: string; seat0: string | null; seat1: string | null; result: { winner: number | null; reason: string } | null; ranked: boolean; updated_at: string };
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    supabase
+      .from('matches')
+      .select('id, game, seat0, seat1, result, ranked, updated_at')
+      .eq('status', 'over')
+      .or(`seat0.eq.${profile.id},seat1.eq.${profile.id}`)
+      .order('updated_at', { ascending: false })
+      .limit(10)
+      .then(({ data }) => setRows((data as Row[]) ?? []));
+  }, [profile.id]);
+  if (!rows?.length) return null;
+  const outcome = (r: Row) => {
+    const me = r.seat0 === profile.id ? 0 : 1;
+    if (!r.result || r.result.winner === null) return '무승부';
+    return r.result.winner === me ? '승' : '패';
+  };
+  const shown = open ? rows : rows.slice(0, 3);
+  return (
+    <section className="mine recent">
+      <h2>지난 대국</h2>
+      <ul>
+        {shown.map((r) => (
+          <li key={r.id}>
+            <span><b className={`res ${outcome(r) === '승' ? 'win' : outcome(r) === '패' ? 'loss' : ''}`}>{outcome(r)}</b> {gameOf(r.game)?.name ?? r.game}{r.ranked ? ' · 랭크전' : ''} · {ago(r.updated_at)}</span>
+            <button onClick={() => onOpen(r.id)}>보기</button>
+          </li>
+        ))}
+      </ul>
+      {rows.length > 3 && <button className="more" onClick={() => setOpen(!open)}>{open ? '접기' : `${rows.length - 3}개 더 보기`}</button>}
+    </section>
   );
 }
