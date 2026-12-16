@@ -362,3 +362,27 @@ export async function queueMatch(db: Store, user: string, game: string, rand: ()
 export async function unqueueMatch(db: Store, user: string): Promise<void> {
   await db.unqueue(user);
 }
+
+/**
+ * 다시보기: 끝난 대국을 처음부터 한 수씩, 요청한 사람의 시점(view)으로 돌려줍니다.
+ * 포커처럼 숨겨진 정보가 있는 게임도 내 화면에 보였던 것만 담깁니다.
+ */
+export async function replayMatch(db: Store, user: string, id: string): Promise<{ game: string; seat: Seat; names: (string | null)[]; frames: unknown[]; result: GameResult | null }> {
+  const m = await db.getMatch(id);
+  if (!m) throw new ServiceError('match', '대국을 찾을 수 없습니다.', 404);
+  const seat = seatOf(m, user);
+  if (seat === null) throw new ServiceError('seat', '이 대국의 참가자가 아닙니다.', 403);
+  if (m.status !== 'over') throw new ServiceError('status', '끝난 대국만 다시 볼 수 있습니다.');
+  const g = spec(m.game);
+  const moves = await db.listMoves(id);
+  let state = replay(g.def, m.config, m.seed, []);
+  const frames: unknown[] = [g.def.view(state, seat)];
+  for (const mv of moves) {
+    const r = g.def.play(state, mv.seat, mv.move);
+    if (!r.ok) break;
+    state = r.state;
+    frames.push(g.def.view(state, seat));
+  }
+  const nick = await db.nicknames([m.seat0, m.seat1].filter((x): x is string => !!x));
+  return { game: m.game, seat, names: [m.seat0, m.seat1].map((u) => (u ? nick[u] ?? '이름 없음' : null)), frames, result: m.result };
+}
