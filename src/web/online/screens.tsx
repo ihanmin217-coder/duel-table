@@ -555,7 +555,7 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
         )}
         {msg && <p className="msg">{msg}</p>}
       </div>
-      <div className="board">
+      <div className="ladder">
         <h2>순위표</h2>
         {!profile ? (
           <p className="sub">로그인하면 순위를 볼 수 있습니다.</p>
