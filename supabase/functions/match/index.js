@@ -421,6 +421,7 @@ async function createMatch(db, user, input, rand = Math.random) {
     seat1: null,
     invite_code: newInviteCode(rand),
     status: "waiting",
+    is_public: input.public === true,
     created_by: user
   });
   return getMatchView(db, user, row.id);
@@ -483,7 +484,8 @@ async function toView(db, m, seat, def, state, moveCount) {
     result: m.result ?? def.result(state),
     moveCount,
     inviteCode: m.status === "waiting" ? m.invite_code : null,
-    host: m.created_by === (seat === 0 ? m.seat0 : m.seat1)
+    host: m.created_by === (seat === 0 ? m.seat0 : m.seat1),
+    isPublic: m.is_public
   };
 }
 async function getMatchView(db, user, id) {
@@ -571,7 +573,7 @@ Deno.serve(async (req) => {
     const db = supabaseStore(sb);
     switch (body.action) {
       case "create":
-        return json(await createMatch(db, user, { game: String(body.game), first: body.first, options: body.options ?? {} }));
+        return json(await createMatch(db, user, { game: String(body.game), first: body.first, options: body.options ?? {}, public: body.public === true }));
       case "join":
         return json(await joinMatch(db, user, String(body.code ?? "")));
       case "start":

@@ -74,7 +74,7 @@ Deno.serve(async (req: Request) => {
     const db = supabaseStore(sb);
     switch (body.action) {
       case 'create':
-        return json(await createMatch(db, user, { game: String(body.game), first: body.first, options: body.options ?? {} }));
+        return json(await createMatch(db, user, { game: String(body.game), first: body.first, options: body.options ?? {}, public: body.public === true }));
       case 'join':
         return json(await joinMatch(db, user, String(body.code ?? '')));
       case 'start':

@@ -284,12 +284,12 @@ export function OnlineRoom({ id, onHome }: { id: string; onHome: () => void }) {
     const full = mv.names[0] !== null && mv.names[1] !== null;
     return (
       <section className="lobby">
-        <p className="eyebrow">대기실 · {game.name}</p>
+        <p className="eyebrow">대기실 · {game.name} · {mv.isPublic ? '공개 방' : '비공개 방'}</p>
         <div className="room-code">
           <span>방 코드</span>
           <strong>{mv.inviteCode}</strong>
         </div>
-        <p className="sub">{mv.host ? '친구에게 방 코드를 알려 주세요. 친구가 메인 홀에서 코드를 입력하면 이 방에 들어옵니다.' : '방장이 시작하면 대국이 시작됩니다.'}</p>
+        <p className="sub">{!mv.host ? '방장이 시작하면 대국이 시작됩니다.' : mv.isPublic ? '로비의 방 목록에 올라가 있습니다. 친구에게 방 코드를 알려 줘도 됩니다.' : '친구에게 방 코드를 알려 주세요. 친구가 메인 홀에서 코드를 입력하면 이 방에 들어옵니다.'}</p>
         <ul className="players">
           {[0, 1].map((p) => (
             <li key={p} className={`p${p} ${mv.names[p] ? '' : 'empty'}`}>
@@ -370,6 +370,84 @@ export function MyMatches({ profile, onOpen }: { profile: Profile; onOpen: (id: 
           </li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+interface OpenRoom { id: string; code: string; host: string; config: Record<string, unknown>; created_at: string }
+
+const ago = (t: string) => {
+  const m = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000));
+  return m < 1 ? '방금' : m < 60 ? `${m}분 전` : `${Math.floor(m / 60)}시간 전`;
+};
+
+/** 게임 로비: 상대를 기다리는 공개 방 목록 (몇 초마다 새로 고침) */
+export function OpenRooms({ game, loggedIn, onLogin, onJoined }: { game: GameEntry; loggedIn: boolean; onLogin: () => void; onJoined: (id: string) => void }) {
+  const [rooms, setRooms] = useState<OpenRoom[] | null>(null);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState('');
+
+  useEffect(() => {
+    if (!loggedIn) return;
+    let live = true;
+    const load = async () => {
+      const { data, error } = await supabase.rpc('list_open_rooms', { game_id: game.id });
+      if (live && !error) setRooms(data as OpenRoom[]);
+    };
+    load();
+    const t = setInterval(load, 5000);
+    const onVisible = () => document.visibilityState === 'visible' && load();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { live = false; clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
+  }, [game.id, loggedIn]);
+
+  // 방 설정을 사람이 읽는 말로 (예: 3판 2선승)
+  const summary = (cfg: Record<string, unknown>) =>
+    game.options
+      .map((o) => o.choices.find((c) => c.value === String(cfg[o.key]))?.label)
+      .filter(Boolean)
+      .join(' · ');
+
+  const join = async (r: OpenRoom) => {
+    setBusy(r.id);
+    setMsg('');
+    try {
+      const v = await api({ action: 'join', code: r.code });
+      onJoined(v.id);
+    } catch (e) {
+      setMsg(e instanceof ApiError ? e.message : '방에 들어가지 못했습니다.');
+      setRooms((rs) => rs?.filter((x) => x.id !== r.id) ?? null);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  return (
+    <section className="rooms">
+      <h2>공개 방</h2>
+      {!loggedIn ? (
+        <div className="empty-box">
+          <p>로그인하면 상대를 기다리는 방을 보고 바로 들어갈 수 있습니다.</p>
+          <button className="pri" onClick={onLogin}>로그인</button>
+        </div>
+      ) : rooms === null ? (
+        <p className="sub">불러오는 중입니다…</p>
+      ) : rooms.length === 0 ? (
+        <div className="empty-box"><p>지금 열린 방이 없습니다. 왼쪽에서 공개 방을 만들어 보세요.</p></div>
+      ) : (
+        <ul>
+          {rooms.map((r) => (
+            <li key={r.id}>
+              <div>
+                <span><strong>{r.host}</strong> 님의 방</span>
+                <small>{[summary(r.config), ago(r.created_at)].filter(Boolean).join(' · ')}</small>
+              </div>
+              <button className="pri" disabled={!!busy} onClick={() => join(r)}>{busy === r.id ? '들어가는 중…' : '입장'}</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {msg && <p className="msg">{msg}</p>}
     </section>
   );
 }

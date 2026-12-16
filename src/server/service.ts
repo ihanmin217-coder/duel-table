@@ -17,6 +17,7 @@ export interface MatchRow {
   seat1: string | null;
   invite_code: string | null;
   status: 'waiting' | 'playing' | 'over' | 'cancelled';
+  is_public: boolean;
   result: GameResult | null;
   move_count: number;
   created_by: string;
@@ -60,6 +61,8 @@ export interface MatchView {
   inviteCode: string | null;
   /** 내가 방장인지 */
   host: boolean;
+  /** 로비 방 목록에 보이는 공개 방인지 */
+  isPublic: boolean;
 }
 
 const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -86,7 +89,7 @@ function seatOf(m: MatchRow, user: string): Seat | null {
 export async function createMatch(
   db: Store,
   user: string,
-  input: { game: string; first: 'me' | 'opp' | 'random'; options?: Record<string, string> },
+  input: { game: string; first: 'me' | 'opp' | 'random'; options?: Record<string, string>; public?: boolean },
   rand: () => number = Math.random,
 ): Promise<MatchView> {
   const g = spec(input.game);
@@ -101,6 +104,7 @@ export async function createMatch(
     seat1: null,
     invite_code: newInviteCode(rand),
     status: 'waiting',
+    is_public: input.public === true,
     created_by: user,
   });
   return getMatchView(db, user, row.id);
@@ -172,6 +176,7 @@ async function toView(db: Store, m: MatchRow, seat: Seat, def: (typeof GAME_SPEC
     moveCount,
     inviteCode: m.status === 'waiting' ? m.invite_code : null,
     host: m.created_by === (seat === 0 ? m.seat0 : m.seat1),
+    isPublic: m.is_public,
   };
 }
 
