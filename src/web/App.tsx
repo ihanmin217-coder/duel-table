@@ -68,6 +68,9 @@ function Home({ onPick, onRules }: { onPick: (g: GameEntry) => void; onRules: (g
                 플레이
               </button>
             </div>
+            <div className="art">
+              <g.Art />
+            </div>
           </article>
         ))}
       </div>

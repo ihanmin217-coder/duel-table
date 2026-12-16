@@ -1,28 +1,36 @@
-/* 프로토타입의 종이·펜 디자인: 흰 종이, 파랑·빨강 펜, 형광펜 */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#131416);--ink:light-dark(#16181d,#eceae6);--mute:light-dark(#5d6270,#a4a7ae);--paper:light-dark(#ffffff,#1b1c20);--line:light-dark(#c9ccd3,#3a3c43);--bold:light-dark(#16181d,#d9d7d2);--blue:light-dark(#2346c9,#86a2ff);--red:light-dark(#d23a2c,#ff7d6e);--hl:light-dark(#fff07a,#5a4f12);--band:light-dark(#2346c9,#1b3290);--soft:light-dark(#f2f3f6,#222328)}
+/* 깊은 남색 한 가지 색의 그라데이션(머리글·버튼·게임 패널) + 판 안은 종이·펜 디자인(흰 종이, 파랑·빨강 펜, 형광펜) */
+:root{color-scheme:light dark;--bg:light-dark(#f3f5fb,#0a0f22);--ink:light-dark(#16181d,#eceae6);--mute:light-dark(#5d6270,#a4a7ae);--paper:light-dark(#ffffff,#161d38);--line:light-dark(#c7cddd,#323b5e);--bold:light-dark(#16181d,#d9d7d2);--blue:light-dark(#2346c9,#86a2ff);--red:light-dark(#d23a2c,#ff7d6e);--hl:light-dark(#fff07a,#5a4f12);--band:light-dark(#1f2d63,#7d93dc);--grad:linear-gradient(135deg,#0b1230 0%,#18245a 55%,#2b3d82 100%);--grad-soft:linear-gradient(180deg,#f3f5fb 0%,#e2e7f3 100%);--gold:#d8b46a;--soft:light-dark(#eef1f8,#1c2444)}
+@media (prefers-color-scheme:dark){:root{--grad-soft:linear-gradient(180deg,#0a0f22 0%,#131b3a 100%)}}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans KR",system-ui,sans-serif;overflow-x:clip}
+body{margin:0;background:var(--grad-soft) fixed,var(--bg);min-height:100vh;color:var(--ink);font:16px/1.55 "IBM Plex Sans KR",system-ui,sans-serif;overflow-x:clip}
 button,input{font:inherit;color:inherit}button{cursor:pointer}
 button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 h1{font-size:clamp(26px,4vw,36px);line-height:1.15;margin:0 0 18px}
 h2{font-size:17px;margin:4px 0 0}
 .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .acts button,.acts a{flex:1 1 auto;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--paper);padding:0 14px;font-weight:600;display:inline-grid;place-items:center;text-decoration:none;color:inherit}
-.acts .pri,button.pri{background:var(--band);color:#fff;border-color:var(--band)}
+.acts .pri,button.pri{background:var(--grad);color:#fff;border-color:transparent;box-shadow:0 2px 10px rgba(11,18,48,.25)}
 button:disabled{opacity:.35;cursor:not-allowed}
 .p0{--pc:var(--blue)}.p1{--pc:var(--red)}
 
-.top{background:var(--band);color:#fff;padding:14px max(4vw,16px)}
+.top{background:var(--grad);color:#fff;box-shadow:0 2px 14px rgba(11,18,48,.3);padding:14px max(4vw,16px)}
 .top .bar{max-width:1100px;margin:0 auto;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
-.brand{background:none;border:0;color:#fff;font:700 30px/1 "Gaegu",cursive;padding:0}
+.brand{background:none;border:0;color:#fff;letter-spacing:.5px;font:700 30px/1 "Gaegu",cursive;padding:0}
 .top nav{display:flex;gap:8px;flex-wrap:wrap}
-.top nav button{background:#fff;color:#16181d;border:0;border-radius:10px;min-height:40px;padding:0 14px;font-weight:600}
+.top nav button{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.28);border-radius:10px;min-height:40px;padding:0 14px;font-weight:600}
 main{max-width:1100px;margin:0 auto;padding:22px max(4vw,16px) 48px}
 
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
-.game-card{border:1px solid var(--line);border-radius:16px;padding:20px;background:var(--paper);display:grid;gap:8px}
-.game-card h2{font:700 32px/1 "Gaegu",cursive;margin:0}
-.game-card .meta{color:var(--mute);margin:0;font-size:14px}
+.game-card{position:relative;overflow:hidden;border:0;border-radius:18px;padding:22px;background:var(--grad);color:#fff;display:grid;gap:8px 14px;grid-template-columns:1fr 112px;grid-template-rows:auto auto 1fr auto;min-height:250px;box-shadow:0 10px 28px rgba(11,18,48,.28)}
+.game-card::before{content:"";position:absolute;inset:0;background:radial-gradient(120% 80% at 100% 100%,rgba(125,147,220,.35),transparent 60%);pointer-events:none}
+.game-card>*{position:relative;grid-column:1/-1}
+.game-card h2{font:700 34px/1 "Gaegu",cursive;margin:0}
+.game-card .meta{color:rgba(255,255,255,.7);margin:0;font-size:14px}
+.game-card .acts{grid-column:1;align-self:end;margin-top:8px}
+.game-card .acts button{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.3)}
+.game-card .acts .pri{background:#fff;color:#18245a;border-color:#fff;box-shadow:none}
+.game-card .art{grid-column:2;grid-row:4;width:112px;height:112px;margin:0 -8px -8px 0;pointer-events:none}
+.game-card .art svg{width:100%;height:100%;display:block}
 .game-card p{margin:0}
 
 .setup{max-width:520px}
