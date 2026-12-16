@@ -1,0 +1,98 @@
+/**
+ * Supabase 서버 함수 'match'의 입구 (Deno). scripts/build-functions.mjs가 엔진과 함께 하나로 묶어
+ * supabase/functions/match/index.js를 만듭니다.
+ *
+ * 요청: POST { action: 'create' | 'join' | 'start' | 'leave' | 'state' | 'play' | 'resign', ... }
+ * 로그인한 사용자의 토큰(Authorization: Bearer)이 있어야 합니다.
+ */
+// @ts-expect-error Deno에서 npm: 주소로 가져옵니다
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import type { RecordedMove } from '../core/game.js';
+import { createMatch, getMatchView, joinMatch, leaveMatch, playMove, resign, startMatch, ServiceError, type MatchRow, type Store } from './service.js';
+
+declare const Deno: { env: { get(k: string): string | undefined }; serve(h: (r: Request) => Promise<Response>): void };
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function supabaseStore(sb: any): Store {
+  const one = async (q: Promise<{ data: unknown; error: unknown }>) => {
+    const { data, error } = await q;
+    if (error) throw error;
+    return data;
+  };
+  return {
+    getMatch: async (id) => (await one(sb.from('matches').select('*').eq('id', id).maybeSingle())) as MatchRow | null,
+    getMatchByCode: async (code) => (await one(sb.from('matches').select('*').eq('invite_code', code).maybeSingle())) as MatchRow | null,
+    insertMatch: async (row) => (await one(sb.from('matches').insert(row).select('*').single())) as MatchRow,
+    takeSeat: async (id, seat, user) => {
+      const col = seat === 0 ? 'seat0' : 'seat1';
+      const rows = (await one(sb.from('matches').update({ [col]: user }).eq('id', id).is(col, null).select('id'))) as unknown[];
+      return rows.length === 1;
+    },
+    updateMatch: async (id, patch) => {
+      await one(sb.from('matches').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id));
+    },
+    listMoves: async (id) => {
+      const rows = (await one(sb.from('match_moves').select('seat, move').eq('match_id', id).order('n'))) as RecordedMove<unknown>[];
+      return rows;
+    },
+    insertMove: async (id, n, seat, move) => {
+      const { error } = await sb.from('match_moves').insert({ match_id: id, n, seat, move });
+      if (!error) return true;
+      if (error.code === '23505') return false; // 같은 순번이 먼저 저장됨
+      throw error;
+    },
+    nicknames: async (ids) => {
+      if (!ids.length) return {};
+      const rows = (await one(sb.from('profiles').select('id, nickname').in('id', ids))) as { id: string; nickname: string }[];
+      return Object.fromEntries(rows.map((r) => [r.id, r.nickname]));
+    },
+  };
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (req.method !== 'POST') return json({ error: 'method' }, 405);
+  const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '');
+  const { data: auth } = await sb.auth.getUser(token);
+  const user: string | undefined = auth?.user?.id;
+  if (!user) return json({ error: 'auth', message: '로그인이 필요합니다.' }, 401);
+
+  try {
+    const body = await req.json();
+    const db = supabaseStore(sb);
+    switch (body.action) {
+      case 'create':
+        return json(await createMatch(db, user, { game: String(body.game), first: body.first, options: body.options ?? {} }));
+      case 'join':
+        return json(await joinMatch(db, user, String(body.code ?? '')));
+      case 'start':
+        return json(await startMatch(db, user, String(body.id)));
+      case 'leave':
+        return json(await leaveMatch(db, user, String(body.id)));
+      case 'state':
+        return json(await getMatchView(db, user, String(body.id)));
+      case 'play':
+        return json(await playMove(db, user, String(body.id), body.move));
+      case 'resign':
+        return json(await resign(db, user, String(body.id)));
+      default:
+        return json({ error: 'action', message: '알 수 없는 요청입니다.' }, 400);
+    }
+  } catch (e) {
+    if (e instanceof ServiceError) return json({ error: e.code, message: e.message }, e.status);
+    console.error(e);
+    return json({ error: 'server', message: '서버 오류가 났습니다.' }, 500);
+  }
+});

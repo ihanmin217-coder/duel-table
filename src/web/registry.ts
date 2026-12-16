@@ -4,7 +4,8 @@ import { SudokuArt, PokerArt } from './art/GameArt.js';
  */
 import type { ComponentType } from 'react';
 import type { Seat } from '../core/game.js';
-import type { MatchSetup } from './match.js';
+import type { Match } from './match.js';
+import { GAME_SPECS, type AnyGame } from '../games/index.js';
 import { SudokuGame } from './sudoku/SudokuGame.js';
 import { PokerGame } from './poker/PokerGame.js';
 import type { RuleBook } from './rules/RulesDialog.js';
@@ -22,8 +23,9 @@ export interface GameEntry {
   Art: ComponentType;
   firstLabel: string;
   options: { key: string; label: string; choices: { value: string; label: string }[] }[];
+  def: AnyGame;
   makeConfig: (first: Seat, options: Record<string, string>) => unknown;
-  Component: ComponentType<{ setup: MatchSetup<unknown>; onRematch: () => void }>;
+  Component: ComponentType<{ m: Match; onRematch?: () => void }>;
 }
 
 export const GAMES: GameEntry[] = [
@@ -37,7 +39,7 @@ export const GAMES: GameEntry[] = [
     rules: sudokuRules,
     firstLabel: '선공',
     options: [],
-    makeConfig: (first) => ({ first }),
+    ...GAME_SPECS['sudoku-duel'],
     Component: SudokuGame,
   },
   {
@@ -50,7 +52,7 @@ export const GAMES: GameEntry[] = [
     rules: pokerRules,
     firstLabel: '1라운드 선',
     options: [{ key: 'bestOf', label: '대국 길이', choices: [{ value: '3', label: '3판 2선승' }, { value: '1', label: '한 판' }] }],
-    makeConfig: (first, o) => ({ first, bestOf: Number(o.bestOf) === 1 ? 1 : 3 }),
+    ...GAME_SPECS['one-two-three-poker'],
     Component: PokerGame,
   },
 ];

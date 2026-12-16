@@ -1,15 +1,83 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { BotLevel, Seat } from '../core/game.js';
 import { GAMES, type GameEntry } from './registry.js';
 import { RulesDialog } from './rules/RulesDialog.js';
-import type { MatchSetup, SeatKind } from './match.js';
+import { useLocalMatch, type MatchSetup, type SeatKind } from './match.js';
+import { api, ApiError, supabase, useAuth, type Profile } from './online/client.js';
+import { CodeEntry, LoginPanel, MyMatches, NewPasswordPanel, OnlineRoom, ProfileSetup } from './online/screens.js';
 
-type Screen = { kind: 'home' } | { kind: 'setup'; game: GameEntry } | { kind: 'play'; game: GameEntry; setup: MatchSetup<unknown>; key: number };
+type Screen =
+  | { kind: 'home' }
+  | { kind: 'setup'; game: GameEntry }
+  | { kind: 'play'; game: GameEntry; setup: MatchSetup<unknown>; key: number }
+  | { kind: 'login'; then: Screen }
+  | { kind: 'room'; id: string };
+
+export interface OnlineStart {
+  game: GameEntry;
+  first: 'me' | 'opp' | 'random';
+  options: Record<string, string>;
+}
+
+/** 주소창: ?m=방. 새로고침해도 같은 방으로 돌아옵니다 */
+function fromUrl(): Screen {
+  const m = new URLSearchParams(location.search).get('m');
+  return m ? { kind: 'room', id: m } : { kind: 'home' };
+}
+
+function toUrl(s: Screen) {
+  const q = s.kind === 'room' ? `?m=${s.id}` : '';
+  if (location.search !== q) history.replaceState(null, '', `${location.pathname}${q}${location.hash}`);
+}
 
 export function App() {
-  const [screen, setScreen] = useState<Screen>({ kind: 'home' });
+  const [screen, setScreen] = useState<Screen>(fromUrl);
   const [rules, setRules] = useState<{ game: GameEntry; tab: 'cards' | 'summary' | 'full' } | null>(null);
+  const auth = useAuth();
   const home = () => setScreen({ kind: 'home' });
+  const openRoom = useCallback((id: string) => setScreen({ kind: 'room', id }), []);
+
+  useEffect(() => toUrl(screen), [screen]);
+  // 로그인을 마치면 원래 가려던 화면으로
+  useEffect(() => {
+    if (screen.kind === 'login' && auth.session && auth.profile) setScreen(screen.then);
+  }, [screen, auth.session, auth.profile]);
+
+  const startOnline = async ({ game, first, options }: OnlineStart): Promise<string | null> => {
+    try {
+      const v = await api({ action: 'create', game: game.id, first, options });
+      openRoom(v.id);
+      return null;
+    } catch (e) {
+      return e instanceof ApiError ? e.message : '방을 만들지 못했습니다.';
+    }
+  };
+
+  const needsLogin = screen.kind === 'room';
+  const playing = screen.kind === 'play' ? screen.game : null;
+
+  let body: React.ReactNode;
+  if (!auth.ready && needsLogin) body = <p className="sub">불러오는 중입니다…</p>;
+  else if (auth.recovery && auth.session) body = <NewPasswordPanel onDone={() => { auth.endRecovery(); home(); }} />;
+  else if (auth.session && !auth.profile && auth.ready) body = <ProfileSetup userId={auth.session.user.id} onDone={auth.reloadProfile} />;
+  else if (needsLogin && !auth.session) body = <LoginPanel note="이 방에 들어가려면 로그인해 주세요." />;
+  else if (screen.kind === 'login') body = <LoginPanel note="온라인 대국은 로그인한 뒤에 할 수 있습니다." />;
+  else if (screen.kind === 'home')
+    body = <Home profile={auth.profile} onLogin={() => setScreen({ kind: 'login', then: { kind: 'home' } })} onOpen={openRoom} onPick={(game) => setScreen({ kind: 'setup', game })} onRules={(game) => setRules({ game, tab: 'cards' })} />;
+  else if (screen.kind === 'setup')
+    body = (
+      <Setup
+        game={screen.game}
+        loggedIn={!!auth.profile}
+        onLogin={() => setScreen({ kind: 'login', then: screen })}
+        onCancel={home}
+        onStart={(setup) => setScreen({ kind: 'play', game: screen.game, setup, key: Date.now() })}
+        onStartOnline={startOnline}
+      />
+    );
+  else if (screen.kind === 'play')
+    body = <LocalTable key={screen.key} game={screen.game} setup={screen.setup} onRematch={() => setScreen({ ...screen, setup: { ...screen.setup, seed: Date.now() }, key: Date.now() })} />;
+  else body = <OnlineRoom key={screen.id} id={screen.id} onHome={home} />;
 
   return (
     <>
@@ -18,42 +86,45 @@ export function App() {
           <button className="brand" onClick={home}>
             duel-table
           </button>
-          {screen.kind === 'play' && (
-            <nav>
-              <button onClick={() => setRules({ game: screen.game, tab: 'summary' })}>규칙 요약</button>
-              <button onClick={() => setRules({ game: screen.game, tab: 'full' })}>전체 규칙</button>
-              <button onClick={() => setScreen({ kind: 'setup', game: screen.game })}>새 게임</button>
-              <button onClick={home}>게임 목록</button>
-            </nav>
-          )}
+          <nav>
+            {playing && (
+              <>
+                <button onClick={() => setRules({ game: playing, tab: 'summary' })}>규칙 요약</button>
+                <button onClick={() => setRules({ game: playing, tab: 'full' })}>전체 규칙</button>
+                <button onClick={() => setScreen({ kind: 'setup', game: playing })}>새 게임</button>
+              </>
+            )}
+            {screen.kind !== 'home' && <button onClick={home}>게임 목록</button>}
+            {auth.ready && (auth.session ? (
+              <button className="acct" onClick={() => { supabase.auth.signOut(); home(); }} title="로그아웃">
+                {auth.profile?.nickname ?? '내 계정'} · 로그아웃
+              </button>
+            ) : (
+              screen.kind !== 'login' && !needsLogin && <button onClick={() => setScreen({ kind: 'login', then: screen })}>로그인</button>
+            ))}
+          </nav>
         </div>
       </header>
-      <main>
-        {screen.kind === 'home' && <Home onPick={(game) => setScreen({ kind: 'setup', game })} onRules={(game) => setRules({ game, tab: 'cards' })} />}
-        {screen.kind === 'setup' && (
-          <Setup
-            game={screen.game}
-            onCancel={home}
-            onStart={(setup) => setScreen({ kind: 'play', game: screen.game, setup, key: Date.now() })}
-          />
-        )}
-        {screen.kind === 'play' && (
-          <screen.game.Component
-            key={screen.key}
-            setup={screen.setup}
-            onRematch={() => setScreen({ ...screen, setup: { ...screen.setup, seed: Date.now() }, key: Date.now() })}
-          />
-        )}
-      </main>
+      <main>{body}</main>
       {rules && <RulesDialog name={rules.game.name} book={rules.game.rules} initial={rules.tab} onClose={() => setRules(null)} />}
     </>
   );
 }
 
-function Home({ onPick, onRules }: { onPick: (g: GameEntry) => void; onRules: (g: GameEntry) => void }) {
+function LocalTable({ game, setup, onRematch }: { game: GameEntry; setup: MatchSetup<unknown>; onRematch: () => void }) {
+  const m = useLocalMatch(game.def, setup);
+  return <game.Component m={m} onRematch={onRematch} />;
+}
+
+function Home({
+  profile, onLogin, onOpen, onPick, onRules,
+}: { profile: Profile | null; onLogin: () => void; onOpen: (id: string) => void; onPick: (g: GameEntry) => void; onRules: (g: GameEntry) => void }) {
   return (
     <section className="home">
-      <h1>어떤 게임을 할까요?</h1>
+      <h1>메인 홀</h1>
+      <CodeEntry loggedIn={!!profile} onLogin={onLogin} onJoined={onOpen} />
+      {profile && <MyMatches profile={profile} onOpen={onOpen} />}
+      <h2 className="sec">어떤 게임을 할까요?</h2>
       <div className="cards">
         {GAMES.map((g) => (
           <article key={g.id} className="game-card">
@@ -78,23 +149,49 @@ function Home({ onPick, onRules }: { onPick: (g: GameEntry) => void; onRules: (g
   );
 }
 
-function Setup({ game, onStart, onCancel }: { game: GameEntry; onStart: (s: MatchSetup<unknown>) => void; onCancel: () => void }) {
-  const [mode, setMode] = useState<'hot' | 'bot'>('bot');
+function Setup({
+  game, loggedIn, onLogin, onStart, onStartOnline, onCancel,
+}: {
+  game: GameEntry;
+  loggedIn: boolean;
+  onLogin: () => void;
+  onStart: (s: MatchSetup<unknown>) => void;
+  onStartOnline: (o: OnlineStart) => Promise<string | null>;
+  onCancel: () => void;
+}) {
+  const [mode, setMode] = useState<'hot' | 'bot' | 'online'>('bot');
   const [level, setLevel] = useState<BotLevel>('normal');
   const [first, setFirst] = useState<'0' | '1' | 'R'>('R');
   const [extra, setExtra] = useState<Record<string, string>>(() => Object.fromEntries(game.options.map((o) => [o.key, o.choices[0].value])));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
 
-  const start = () => {
+  const start = async () => {
+    if (mode === 'online') {
+      if (!loggedIn) return onLogin();
+      setBusy(true);
+      const err = await onStartOnline({ game, first: first === '0' ? 'me' : first === '1' ? 'opp' : 'random', options: extra });
+      setBusy(false);
+      if (err) setMsg(err);
+      return;
+    }
     const seats: SeatKind[] = mode === 'hot' ? [{ kind: 'human' }, { kind: 'human' }] : [{ kind: 'human' }, { kind: 'bot', level }];
     const seed = Date.now();
     const firstSeat: Seat = first === 'R' ? (Math.random() < 0.5 ? 0 : 1) : (Number(first) as Seat);
     onStart({ config: game.makeConfig(firstSeat, extra), seats, seed });
   };
 
+  const who = mode === 'bot' ? ['나 (파랑)', '봇 (빨강)'] : mode === 'online' ? ['나', '친구'] : ['파랑', '빨강'];
+
   return (
     <section className="setup">
       <h1>{game.name} · 새 게임</h1>
-      <Choice label="대전 방식" value={mode} onChange={(v) => setMode(v as 'hot' | 'bot')} choices={[{ value: 'bot', label: '봇과 대전' }, { value: 'hot', label: '같은 기기 2인' }]} />
+      <Choice
+        label="대전 방식"
+        value={mode}
+        onChange={(v) => setMode(v as 'hot' | 'bot' | 'online')}
+        choices={[{ value: 'bot', label: '봇과 대전' }, { value: 'hot', label: '같은 기기 2인' }, { value: 'online', label: '친구와 온라인 (방 만들기)' }]}
+      />
       {mode === 'bot' && (
         <Choice label="봇 난이도" value={level} onChange={(v) => setLevel(v as BotLevel)} choices={[{ value: 'easy', label: '쉬움' }, { value: 'normal', label: '보통' }, { value: 'hard', label: '어려움' }]} />
       )}
@@ -102,17 +199,19 @@ function Setup({ game, onStart, onCancel }: { game: GameEntry; onStart: (s: Matc
         label={game.firstLabel}
         value={first}
         onChange={(v) => setFirst(v as '0' | '1' | 'R')}
-        choices={[{ value: '0', label: mode === 'bot' ? '나 (파랑)' : '파랑' }, { value: '1', label: mode === 'bot' ? '봇 (빨강)' : '빨강' }, { value: 'R', label: '무작위' }]}
+        choices={[{ value: '0', label: who[0] }, { value: '1', label: who[1] }, { value: 'R', label: '무작위' }]}
       />
       {game.options.map((o) => (
         <Choice key={o.key} label={o.label} value={extra[o.key]} onChange={(v) => setExtra({ ...extra, [o.key]: v })} choices={o.choices} />
       ))}
+      {mode === 'online' && <p className="sub">{loggedIn ? '방을 만들면 대기실과 방 코드가 생깁니다. 친구가 메인 홀에서 코드를 입력하면 들어옵니다.' : '온라인 대국은 로그인한 뒤에 할 수 있습니다.'}</p>}
       <div className="acts">
         <button onClick={onCancel}>취소</button>
-        <button className="pri" onClick={start}>
-          시작
+        <button className="pri" disabled={busy} onClick={start}>
+          {mode !== 'online' ? '시작' : loggedIn ? '방 만들기' : '로그인하기'}
         </button>
       </div>
+      {msg && <p className="msg">{msg}</p>}
     </section>
   );
 }

@@ -1,21 +1,21 @@
 import { useEffect, useState } from 'react';
 import type { Seat } from '../../core/game.js';
 import {
-  sudokuDuel, ALL_CELLS, REASON_TEXT, bannedDigits, check, destination, regionOf,
+  ALL_CELLS, REASON_TEXT, bannedDigits, check, destination, regionOf,
   type SudokuReason, type SudokuState,
 } from '../../games/sudoku-duel/engine.js';
-import { seatName, useMatch, type MatchSetup } from '../match.js';
+import type { Match } from '../match.js';
 
 const pos = (i: number) => `${Math.floor(i / 9) + 1}행 ${(i % 9) + 1}열`;
 const KIND = { row: '가로줄', col: '세로줄', region: '구역' } as const;
 
-export function SudokuGame({ setup, onRematch }: { setup: MatchSetup<unknown>; onRematch: () => void }) {
-  const m = useMatch(sudokuDuel, setup);
-  const s = m.state as SudokuState;
+export function SudokuGame({ m, onRematch }: { m: Match; onRematch?: () => void }) {
+  // 모든 정보가 공개된 게임이라 어느 좌석의 view든 같습니다.
+  const s = m.view(m.humanToAct[0] ?? m.humans[0] ?? 0) as SudokuState;
   const [sel, setSel] = useState(-1);
   const [pend, setPend] = useState(0);
   const [msg, setMsg] = useState('');
-  const name = (p: Seat) => seatName(setup.seats, p);
+  const name = m.name;
   const me = m.humanToAct[0];
   const canPlay = me !== undefined && !s.over;
   const k = destination(s);
@@ -62,7 +62,7 @@ export function SudokuGame({ setup, onRematch }: { setup: MatchSetup<unknown>; o
     sub = '빈 판 어디에나 둡니다. 이 숫자가 상대의 행선지가 됩니다.';
   } else {
     status = `${name(s.turn)} 차례 · ${k}번 구역`;
-    sub = m.botThinking ? '봇이 생각하는 중입니다…' : `직전 수가 ${k}이므로 ${k}번 구역에 적어야 합니다.`;
+    sub = m.humanToAct.length ? `직전 수가 ${k}이므로 ${k}번 구역에 적어야 합니다.` : m.waiting;
   }
 
   return (
@@ -118,7 +118,7 @@ export function SudokuGame({ setup, onRematch }: { setup: MatchSetup<unknown>; o
             </div>
           </>
         )}
-        {over && (
+        {over && onRematch && (
           <div className="acts">
             <button className="pri" onClick={onRematch}>다시 하기</button>
           </div>
