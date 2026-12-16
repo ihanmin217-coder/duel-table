@@ -284,7 +284,7 @@ export function OnlineRoom({ id, onHome }: { id: string; onHome: () => void }) {
     const full = mv.names[0] !== null && mv.names[1] !== null;
     return (
       <section className="lobby">
-        <p className="eyebrow">대기실 · {game.name} · {mv.isPublic ? '공개 방' : '비공개 방'} · {timeLabel(mv.timeControl)}</p>
+        <p className="eyebrow">대기실 · {game.name} · {mv.isPublic ? '공개 방' : '비공개 방'} · {timeLabel(mv.timeControl, mv.game)}</p>
         <div className="room-code">
           <span>방 코드</span>
           <strong>{mv.inviteCode}</strong>
@@ -331,7 +331,7 @@ export function OnlineRoom({ id, onHome }: { id: string; onHome: () => void }) {
             레이팅 {mv.ratingChange[mv.seat] >= 0 ? '+' : ''}{mv.ratingChange[mv.seat]}
           </span>
         )}
-        <small className="tc">{timeLabel(mv.timeControl)}</small>
+        <small className="tc">{timeLabel(mv.timeControl, mv.game)}</small>
         {mv.result?.reason === 'resign' && (
           <span className="status">{mv.result.winner === mv.seat ? `${mv.names[opp]} 님이 기권해 내가 이겼습니다` : '기권했습니다'}</span>
         )}
@@ -468,7 +468,7 @@ export function OpenRooms({ game, loggedIn, onLogin, onJoined }: { game: GameEnt
             <li key={r.id}>
               <div>
                 <span><strong>{r.host}</strong> 님의 방</span>
-                <small>{[timeLabel(r.time_control), summary(r.config), ago(r.created_at)].filter(Boolean).join(' · ')}</small>
+                <small>{[timeLabel(r.time_control, game.id), summary(r.config), ago(r.created_at)].filter(Boolean).join(' · ')}</small>
               </div>
               <button className="pri" disabled={!!busy} onClick={() => join(r)}>{busy === r.id ? '들어가는 중…' : '입장'}</button>
             </li>
@@ -560,7 +560,7 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
     <section className="ranked">
       <div className="queue-box">
         <h2>랜덤 매칭</h2>
-        <p className="sub">같은 게임을 기다리는 사람과 바로 대국합니다. 결과는 레이팅에 반영됩니다. 선은 무작위{game.options.length ? ', 설정은 기본값' : ''}이고 한 수에 60초씩입니다.</p>
+        <p className="sub">같은 게임을 기다리는 사람과 바로 대국합니다. 결과는 레이팅에 반영됩니다. 선은 무작위{game.options.length ? ', 설정은 기본값' : ''}이고 {game.id === 'one-two-three-poker' ? '턴당' : '한 수에'} 60초씩입니다.</p>
         {profile && mine && (
           <p className="my-rating">
             내 레이팅 <strong>{mine.rating}</strong>
@@ -604,9 +604,9 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
 }
 
 /** 시간 규칙을 사람이 읽는 말로 */
-export function timeLabel(tc: TimeControl | null | undefined): string {
+export function timeLabel(tc: TimeControl | null | undefined, game?: string): string {
   if (!tc || tc.kind === 'none') return '시간 제한 없음';
-  if (tc.kind === 'move') return `한 수 ${tc.sec}초`;
+  if (tc.kind === 'move') return `${game === 'one-two-three-poker' ? '턴당' : '한 수'} ${tc.sec}초`;
   if (tc.kind === 'total') return `각자 ${tc.sec / 60}분`;
   return `비동기 · 한 수 ${tc.hours}시간`;
 }

@@ -216,6 +216,12 @@ describe('온라인 대국 서비스', () => {
       expect(b.clock?.deadline).toEqual([null, T0 + 24 * 3_600_000]);
       expect(await err(createMatch(db, 'A', { game: 'one-two-three-poker', first: 'me', time: 'a24' }))).toBe('time');
       expect(await err(createMatch(db, 'A', { game: 'sudoku-duel', first: 'me', time: 'x9' }))).toBe('time');
+      // 게임별 선택지: 스도쿠는 각자 5분, 포커는 없음·턴당 60초·120초
+      expect((await createMatch(db, 'A', { game: 'sudoku-duel', first: 'me', time: 't5' })).timeControl).toEqual({ kind: 'total', sec: 300 });
+      expect((await createMatch(db, 'A', { game: 'one-two-three-poker', first: 'me', time: 'm120' })).timeControl).toEqual({ kind: 'move', sec: 120 });
+      expect(await err(createMatch(db, 'A', { game: 'one-two-three-poker', first: 'me', time: 'm30' }))).toBe('time');
+      expect(await err(createMatch(db, 'A', { game: 'one-two-three-poker', first: 'me', time: 't3' }))).toBe('time');
+      expect(await err(createMatch(db, 'A', { game: 'sudoku-duel', first: 'me', time: 'm120' }))).toBe('time');
     });
 
     it('랭크전은 한 수 60초이고, 처음 열 때 시계가 걸립니다', async () => {

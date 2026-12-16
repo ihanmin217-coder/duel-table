@@ -4,8 +4,8 @@ import { GAMES, type GameEntry } from './registry.js';
 import { RulesDialog } from './rules/RulesDialog.js';
 import { useLocalMatch, type MatchSetup, type SeatKind } from './match.js';
 import { api, ApiError, supabase, useAuth, type Profile } from './online/client.js';
-import { ASYNC_GAMES } from '../server/service.js';
-import { CodeEntry, LoginPanel, MyMatches, NewPasswordPanel, OnlineRoom, OpenRooms, ProfileSetup, RankedPanel } from './online/screens.js';
+import { ASYNC_GAMES, ASYNC_TIME_OPTIONS, LIVE_TIME_OPTIONS, TIME_PRESETS } from '../server/service.js';
+import { CodeEntry, LoginPanel, MyMatches, NewPasswordPanel, OnlineRoom, OpenRooms, ProfileSetup, RankedPanel, timeLabel } from './online/screens.js';
 
 type Screen =
   | { kind: 'home' }
@@ -242,7 +242,7 @@ function GameLobby({
           grid
           value={liveTime}
           onChange={setLiveTime}
-          choices={[{ value: 'none', label: '없음' }, { value: 'm30', label: '한 수 30초' }, { value: 'm60', label: '한 수 60초' }, { value: 't3', label: '각자 3분' }, { value: 't10', label: '각자 10분' }]}
+          choices={(LIVE_TIME_OPTIONS[game.id] ?? ['none']).map((k) => ({ value: k, label: k === 'none' ? '없음' : timeLabel(TIME_PRESETS[k], game.id) }))}
         />
       )}
       {mode === 'online' && pace === 'async' && canAsync && (
@@ -250,7 +250,7 @@ function GameLobby({
           label="한 수 시간"
           value={asyncTime}
           onChange={setAsyncTime}
-          choices={[{ value: 'a12', label: '12시간' }, { value: 'a24', label: '24시간' }, { value: 'a72', label: '72시간' }]}
+          choices={ASYNC_TIME_OPTIONS.map((k) => ({ value: k, label: `${(TIME_PRESETS[k] as { hours: number }).hours}시간` }))}
         />
       )}
       {mode === 'bot' && (

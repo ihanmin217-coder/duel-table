@@ -390,12 +390,19 @@ var TIME_PRESETS = {
   none: { kind: "none" },
   m30: { kind: "move", sec: 30 },
   m60: { kind: "move", sec: 60 },
+  m120: { kind: "move", sec: 120 },
   t3: { kind: "total", sec: 180 },
+  t5: { kind: "total", sec: 300 },
   t10: { kind: "total", sec: 600 },
   a12: { kind: "async", hours: 12 },
   a24: { kind: "async", hours: 24 },
   a72: { kind: "async", hours: 72 }
 };
+var LIVE_TIME_OPTIONS = {
+  "sudoku-duel": ["none", "m30", "m60", "t3", "t5", "t10"],
+  "one-two-three-poker": ["none", "m60", "m120"]
+};
+var ASYNC_TIME_OPTIONS = ["a12", "a24", "a72"];
 var RANKED_TIME = "m60";
 var ASYNC_GAMES = ["sudoku-duel"];
 function limitMs(tc, clock, seat) {
@@ -449,8 +456,9 @@ async function createMatch(db, user, input, rand = Math.random) {
   const first = input.first === "me" ? 0 : input.first === "opp" ? 1 : rand() < 0.5 ? 0 : 1;
   const config = g.makeConfig(first, input.options ?? {});
   const time = TIME_PRESETS[input.time ?? "none"];
-  if (!time) throw new ServiceError("time", "고를 수 없는 시간 규칙입니다.");
-  if (time.kind === "async" && !ASYNC_GAMES.includes(input.game)) throw new ServiceError("time", "이 게임은 비동기 대국을 열지 않습니다.");
+  if (time?.kind === "async" && !ASYNC_GAMES.includes(input.game)) throw new ServiceError("time", "이 게임은 비동기 대국을 열지 않습니다.");
+  const allowed = [...LIVE_TIME_OPTIONS[input.game] ?? ["none"], ...ASYNC_GAMES.includes(input.game) ? ASYNC_TIME_OPTIONS : []];
+  if (!time || !allowed.includes(input.time ?? "none")) throw new ServiceError("time", "이 게임에서 고를 수 없는 시간 규칙입니다.");
   const row = await db.insertMatch({
     game: input.game,
     config,
