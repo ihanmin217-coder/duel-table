@@ -286,7 +286,8 @@ export function OnlineRoom({ id, onHome, userId }: { id: string; onHome: () => v
   if (!game) return <p className="sub">이 게임은 아직 화면이 없습니다.</p>;
 
   if (mv.status === 'waiting') {
-    const full = mv.names[0] !== null && mv.names[1] !== null;
+    const full = mv.names.every((x) => x !== null);
+    const many = mv.names.length > 2;
     return (
       <section className="lobby">
         <p className="eyebrow">대기실 · {game.name} · {mv.isPublic ? '공개 방' : '비공개 방'} · {timeLabel(mv.timeControl, mv.game)}</p>
@@ -296,11 +297,11 @@ export function OnlineRoom({ id, onHome, userId }: { id: string; onHome: () => v
         </div>
         <p className="sub">{!mv.host ? '방장이 시작하면 대국이 시작됩니다.' : mv.isPublic ? '로비의 방 목록에 올라가 있습니다. 친구에게 방 코드를 알려 줘도 됩니다.' : '친구에게 방 코드를 알려 주세요. 친구가 메인 홀에서 코드를 입력하면 이 방에 들어옵니다.'}</p>
         <ul className="players">
-          {[0, 1].map((p) => (
-            <li key={p} className={`p${p} ${mv.names[p] ? '' : 'empty'}`}>
+          {mv.names.map((nm, p) => (
+            <li key={p} className={`p${p} ${nm ? '' : 'empty'}`}>
               <span className="dot" />
-              <span className="nm">{mv.names[p] ?? '빈 자리 · 기다리는 중…'}</span>
-              {mv.names[p] && <small>{p === mv.seat ? '나' : '상대'}{p === 0 ? ' · 방장' : ''}</small>}
+              <span className="nm">{nm ?? '빈 자리 · 기다리는 중…'}</span>
+              {nm && <small>{p === mv.seat ? '나' : many ? `${p + 1}번 자리` : '상대'}{p === 0 ? ' · 방장' : ''}</small>}
             </li>
           ))}
         </ul>
@@ -308,7 +309,7 @@ export function OnlineRoom({ id, onHome, userId }: { id: string; onHome: () => v
           <button onClick={() => leave().then(onHome)}>{mv.host ? '방 닫기' : '나가기'}</button>
           {mv.host && (
             <button className="pri" disabled={!full || busy} onClick={start}>
-              {full ? '대국 시작' : '상대를 기다리는 중'}
+              {full ? '대국 시작' : many ? `${mv.names.filter(Boolean).length} / ${mv.names.length}명 · 기다리는 중` : '상대를 기다리는 중'}
             </button>
           )}
         </div>
@@ -327,6 +328,9 @@ export function OnlineRoom({ id, onHome, userId }: { id: string; onHome: () => v
   }
 
   const opp = mv.seat === 0 ? 1 : 0;
+  const many = mv.names.length > 2;
+  const loser = (mv.result?.detail as { loser?: number } | undefined)?.loser;
+  const others = mv.names.filter((_, p) => p !== mv.seat).join(', ');
   if (frames) return <ReplayViewer game={game} frames={frames} name={match.name} seat={mv.seat as Seat} onClose={() => setFrames(null)} />;
   const openReplay = async () => {
     setRpBusy(true);
@@ -340,7 +344,7 @@ export function OnlineRoom({ id, onHome, userId }: { id: string; onHome: () => v
   return (
     <>
       <div className="online-bar">
-        <span>{mv.ranked ? <span className="badge">랭크전</span> : '온라인 대국'} · 상대 <strong>{mv.names[opp]}</strong></span>
+        <span>{mv.ranked ? <span className="badge">랭크전</span> : '온라인 대국'} · {many ? '함께' : '상대'} <strong>{many ? others : mv.names[opp]}</strong></span>
         {mv.ranked && mv.ratingChange && (
           <span className={`delta ${mv.ratingChange[mv.seat] >= 0 ? 'up' : 'down'}`}>
             레이팅 {mv.ratingChange[mv.seat] >= 0 ? '+' : ''}{mv.ratingChange[mv.seat]}
@@ -348,10 +352,13 @@ export function OnlineRoom({ id, onHome, userId }: { id: string; onHome: () => v
         )}
         <small className="tc">{timeLabel(mv.timeControl, mv.game)}</small>
         <OppVacation mv={mv} />
-        {mv.result?.reason === 'resign' && (
+        {many && (mv.result?.reason === 'resign' || mv.result?.reason === 'timeout') && loser !== undefined && (
+          <span className="status">{loser === mv.seat ? (mv.result.reason === 'resign' ? '기권했습니다' : '시간이 다 되어 꼴찌가 되었습니다') : `${mv.names[loser]} 님이 ${mv.result.reason === 'resign' ? '기권해' : '시간을 넘겨'} 대국이 끝났습니다`}</span>
+        )}
+        {!many && mv.result?.reason === 'resign' && (
           <span className="status">{mv.result.winner === mv.seat ? `${mv.names[opp]} 님이 기권해 내가 이겼습니다` : '기권했습니다'}</span>
         )}
-        {mv.result?.reason === 'timeout' && (
+        {!many && mv.result?.reason === 'timeout' && (
           <span className="status">{mv.result.winner === mv.seat ? `${mv.names[opp]} 님의 시간이 다 되어 내가 이겼습니다` : mv.result.winner === null ? '두 사람 모두 시간이 다 되었습니다' : '시간이 다 되어 패배했습니다'}</span>
         )}
         {mv.status === 'over' && <button disabled={rpBusy} onClick={openReplay}>{rpBusy ? '불러오는 중…' : '다시보기'}</button>}
@@ -376,16 +383,16 @@ const STATUS_TEXT: Record<MatchView['status'], string> = { waiting: '대기실',
 
 /** 홈: 진행 중인 내 온라인 대국 */
 export function MyMatches({ profile, onOpen }: { profile: Profile; onOpen: (id: string) => void }) {
-  type Row = { id: string; game: string; status: MatchView['status']; seat0: string | null; seat1: string | null; time_control: TimeControl; deadline0: string | null; deadline1: string | null };
+  type Row = SeatRow & { id: string; game: string; status: MatchView['status']; time_control: TimeControl; deadline0: string | null; deadline1: string | null; deadline2: string | null; deadline3: string | null };
   const [rows, setRows] = useState<Row[] | null>(null);
   useEffect(() => {
     let live = true;
     const load = () =>
       supabase
         .from('matches')
-        .select('id, game, status, seat0, seat1, time_control, deadline0, deadline1')
+        .select('id, game, status, seats, seat0, seat1, seat2, seat3, time_control, deadline0, deadline1, deadline2, deadline3')
         .in('status', ['waiting', 'playing'])
-        .or(`seat0.eq.${profile.id},seat1.eq.${profile.id}`)
+        .or(mineFilter(profile.id))
         .order('updated_at', { ascending: false })
         .limit(20)
         .then(({ data }) => live && setRows((data as Row[]) ?? []));
@@ -394,14 +401,15 @@ export function MyMatches({ profile, onOpen }: { profile: Profile; onOpen: (id: 
     return () => { live = false; clearInterval(t); };
   }, [profile.id]);
   // 내 차례인 대국(마감이 걸린 대국)을 마감이 급한 순서로 위에 둡니다
-  const mine = (r: Row) => (r.seat0 === profile.id ? r.deadline0 : r.deadline1);
-  const theirs = (r: Row) => (r.seat0 === profile.id ? r.deadline1 : r.deadline0);
+  const dls = (r: Row) => [r.deadline0, r.deadline1, r.deadline2, r.deadline3].slice(0, r.seats ?? 2);
+  const mine = (r: Row) => dls(r)[mySeat(r, profile.id)] ?? null;
+  const theirs = (r: Row) => dls(r).some((d, p) => d && p !== mySeat(r, profile.id));
   const sorted = [...(rows ?? [])].sort((a, b) => (mine(a) ? Date.parse(mine(a)!) : Infinity) - (mine(b) ? Date.parse(mine(b)!) : Infinity));
   const note = (r: Row) => {
     if (r.status !== 'playing') return STATUS_TEXT[r.status];
     const d = mine(r);
     if (d) return `내 차례 · ${fmtLeft(Date.parse(d) - Date.now())} 남음`;
-    if (theirs(r)) return '상대 차례';
+    if (theirs(r)) return (r.seats ?? 2) > 2 ? '다른 사람 차례' : '상대 차례';
     return STATUS_TEXT[r.status];
   };
   if (!sorted.length) return null;
@@ -420,7 +428,12 @@ export function MyMatches({ profile, onOpen }: { profile: Profile; onOpen: (id: 
   );
 }
 
-interface OpenRoom { id: string; code: string; host: string; config: Record<string, unknown>; time_control: TimeControl; created_at: string }
+interface OpenRoom { id: string; code: string; host: string; config: Record<string, unknown>; time_control: TimeControl; seats: number; filled: number; created_at: string }
+
+/** 내가 앉은 대국을 고르는 조건 (좌석 네 개 중 하나) */
+type SeatRow = { seats?: number; seat0: string | null; seat1: string | null; seat2?: string | null; seat3?: string | null };
+const mineFilter = (id: string) => `seat0.eq.${id},seat1.eq.${id},seat2.eq.${id},seat3.eq.${id}`;
+const mySeat = (r: SeatRow, id: string) => [r.seat0, r.seat1, r.seat2, r.seat3].indexOf(id);
 
 const ago = (t: string) => {
   const m = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000));
@@ -486,7 +499,7 @@ export function OpenRooms({ game, loggedIn, onLogin, onJoined }: { game: GameEnt
             <li key={r.id}>
               <div>
                 <span><strong>{r.host}</strong> 님의 방</span>
-                <small>{[timeLabel(r.time_control, game.id), summary(r.config), ago(r.created_at)].filter(Boolean).join(' · ')}</small>
+                <small>{[r.seats > 2 ? `${r.filled} / ${r.seats}명` : '', timeLabel(r.time_control, game.id), summary(r.config), ago(r.created_at)].filter(Boolean).join(' · ')}</small>
               </div>
               <button className="pri" disabled={!!busy} onClick={() => join(r)}>{busy === r.id ? '들어가는 중…' : '입장'}</button>
             </li>
@@ -508,6 +521,9 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
   const [since, setSince] = useState<number | null>(null); // 매칭을 찾기 시작한 시각
   const [now, setNow] = useState(Date.now());
   const [msg, setMsg] = useState('');
+  const rankedOpts = game.options.filter((o) => game.rankedOptions?.includes(o.key));
+  const [opts, setOpts] = useState<Record<string, string>>(() => Object.fromEntries(rankedOpts.map((o) => [o.key, o.choices[0].value])));
+  const optsKey = JSON.stringify(opts);
   const joined = useRef(onJoined);
   joined.current = onJoined;
 
@@ -533,7 +549,7 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
       try {
-        const r = await api<{ matched: string | null }>({ action: 'queue', game: game.id });
+        const r = await api<{ matched: string | null }>({ action: 'queue', game: game.id, options: JSON.parse(optsKey) });
         if (!live) return;
         if (r.matched) {
           setSince(null);
@@ -559,7 +575,7 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
       window.removeEventListener('pagehide', bye);
       bye(); // 취소하거나 화면을 떠나면 대기열에서 빠집니다
     };
-  }, [since, game.id]);
+  }, [since, game.id, optsKey]);
 
   const startQueue = () => {
     if (!profile) return onLogin();
@@ -578,7 +594,17 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
     <section className="ranked">
       <div className="queue-box">
         <h2>랜덤 매칭</h2>
-        <p className="sub">같은 게임을 기다리는 사람과 바로 대국합니다. 결과는 레이팅에 반영됩니다. 선은 무작위{game.options.length ? ', 설정은 기본값' : ''}이고 {game.id === 'one-two-three-poker' ? '턴당' : '한 수에'} 60초씩입니다.</p>
+        <p className="sub">{rankedOpts.length ? '같은 인원을 기다리는 사람이 모이면 바로 대국합니다.' : '같은 게임을 기다리는 사람과 바로 대국합니다.'} 결과는 레이팅에 반영됩니다. 선은 무작위{game.options.length > rankedOpts.length ? ', 설정은 기본값' : ''}이고 {game.id === 'one-two-three-poker' ? '턴당' : '한 수에'} 60초씩입니다.</p>
+        {rankedOpts.map((o) => (
+          <div key={o.key} className="opt" role="radiogroup" aria-label={o.label}>
+            {o.choices.map((c) => (
+              <label key={c.value} className={opts[o.key] === c.value ? 'on' : ''}>
+                <input type="radio" disabled={since !== null} checked={opts[o.key] === c.value} onChange={() => setOpts({ ...opts, [o.key]: c.value })} />
+                {c.label}
+              </label>
+            ))}
+          </div>
+        ))}
         {profile && mine && (
           <p className="my-rating">
             내 레이팅 <strong>{mine.rating}</strong>
@@ -590,7 +616,7 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
         ) : (
           <div className="searching">
             <span className="dot" aria-hidden="true" />
-            <span>상대를 찾는 중… {Math.floor(secs / 60)}:{String(secs % 60).padStart(2, '0')}</span>
+            <span>{rankedOpts.length ? '사람을 모으는 중…' : '상대를 찾는 중…'} {Math.floor(secs / 60)}:{String(secs % 60).padStart(2, '0')}</span>
             <button onClick={cancel}>취소</button>
           </div>
         )}
@@ -650,7 +676,7 @@ function Clocks({ mv, onExpire }: { mv: MatchView; onExpire: () => void }) {
   }, []);
   const c = mv.clock;
   const serverNowE = now + skew.current;
-  const expiredE = !!c && [0, 1].some((p) => c.deadline[p] !== null && c.deadline[p]! - serverNowE < -500);
+  const expiredE = !!c && c.deadline.some((d) => d !== null && d - serverNowE < -500);
   const key = `${mv.moveCount}:${c?.deadline.join(',')}`;
   useEffect(() => {
     if (expiredE && fired.current !== key) {
@@ -661,13 +687,13 @@ function Clocks({ mv, onExpire }: { mv: MatchView; onExpire: () => void }) {
   if (!c) return null;
   const serverNow = now + skew.current;
   const left = (p: number) => (c.deadline[p] !== null ? c.deadline[p]! - serverNow : c.bank[p]);
-  const opp = mv.seat === 0 ? 1 : 0;
+  const order = mv.names.map((_, i) => (mv.seat + i) % mv.names.length);
   const one = (p: number, who: string) => {
     const l = left(p);
     const run = c.deadline[p] !== null;
     const low = run && l !== null && l < (mv.timeControl.kind === 'async' ? 3_600_000 : 10_000);
     return (
-      <span className={`clock p${p} ${run ? 'run' : ''} ${low ? 'low' : ''}`}>
+      <span key={p} className={`clock p${p} ${run ? 'run' : ''} ${low ? 'low' : ''}`}>
         <small>{who}</small>
         <strong>{l === null ? '–' : fmtLeft(l)}</strong>
       </span>
@@ -675,8 +701,7 @@ function Clocks({ mv, onExpire }: { mv: MatchView; onExpire: () => void }) {
   };
   return (
     <div className="clocks" aria-label="남은 시간">
-      {one(mv.seat, '나')}
-      {one(opp, mv.names[opp] ?? '상대')}
+      {order.map((p) => one(p, p === mv.seat ? '나' : mv.names[p] ?? '상대'))}
     </div>
   );
 }
@@ -827,22 +852,26 @@ function PushHint({ mv, userId }: { mv: MatchView; userId: string }) {
 
 /** 홈: 최근에 끝난 내 온라인 대국 (다시보기) */
 export function RecentMatches({ profile, onOpen }: { profile: Profile; onOpen: (id: string) => void }) {
-  type Row = { id: string; game: string; seat0: string | null; seat1: string | null; result: { winner: number | null; reason: string } | null; ranked: boolean; updated_at: string };
+  type Row = SeatRow & { id: string; game: string; result: { winner: number | null; reason: string; places?: number[] } | null; ranked: boolean; updated_at: string };
   const [rows, setRows] = useState<Row[] | null>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     supabase
       .from('matches')
-      .select('id, game, seat0, seat1, result, ranked, updated_at')
+      .select('id, game, seats, seat0, seat1, seat2, seat3, result, ranked, updated_at')
       .eq('status', 'over')
-      .or(`seat0.eq.${profile.id},seat1.eq.${profile.id}`)
+      .or(mineFilter(profile.id))
       .order('updated_at', { ascending: false })
       .limit(10)
       .then(({ data }) => setRows((data as Row[]) ?? []));
   }, [profile.id]);
   if (!rows?.length) return null;
   const outcome = (r: Row) => {
-    const me = r.seat0 === profile.id ? 0 : 1;
+    const me = mySeat(r, profile.id);
+    if (r.result?.places) {
+      const p = r.result.places[me];
+      return p === 1 ? (r.result.places.filter((x) => x === 1).length > 1 ? '공동 1위' : '승') : `${p}위`;
+    }
     if (!r.result || r.result.winner === null) return '무승부';
     return r.result.winner === me ? '승' : '패';
   };

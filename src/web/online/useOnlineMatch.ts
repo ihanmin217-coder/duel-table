@@ -67,7 +67,7 @@ export function useOnlineMatch(id: string) {
     act: (_seat: Seat, move: unknown) => void send({ action: 'play', move }),
     humans: [mv.seat],
     humanToAct: mv.toAct.includes(mv.seat) && !busy ? [mv.seat] : [],
-    waiting: busy ? '보내는 중입니다…' : `${mv.names[mv.seat === 0 ? 1 : 0] ?? '상대'} 님을 기다리는 중입니다…`,
+    waiting: busy ? '보내는 중입니다…' : `${mv.names[mv.toAct.find((p) => p !== mv.seat) ?? (mv.seat === 0 ? 1 : 0)] ?? '상대'} 님을 기다리는 중입니다…`,
     name: (seat: Seat) => (seat === mv.seat ? '나' : mv.names[seat] ?? '빈 자리'),
     busy,
     online: true,

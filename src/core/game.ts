@@ -22,6 +22,8 @@ export interface GameResult {
   winner: Seat | null;
   /** 게임별 승리 이유 코드 (예: 'line', 'choke', 'chips') */
   reason: string;
+  /** 3인 이상 게임의 좌석별 순위 (1부터, 같으면 공동 순위). 랭크전 레이팅이 이 값을 씁니다 */
+  places?: number[];
   /** 화면용 추가 정보 */
   detail?: unknown;
 }

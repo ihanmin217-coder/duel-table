@@ -30,6 +30,7 @@ var no = () => {
 };
 var sudokuBot = no;
 var pokerBot = no;
+var numberTrickBot = no;
 
 // src/games/sudoku-duel/engine.ts
 var range9 = [0, 1, 2, 3, 4, 5, 6, 7, 8];
@@ -376,12 +377,209 @@ var oneTwoThreePoker = {
   bot: (s, seat, level, rng) => toAct(s).includes(seat) ? pokerBot(view(s, seat), legalMoves2(s, seat), level, rng) : null
 };
 
+// src/games/number-trick/engine.ts
+var ROUNDS2 = 3;
+var HAND_SIZE = 8;
+var TIE_POINTS = 4;
+var digits = (c) => [Math.floor(c / 10), c % 10];
+var topDigit = (players) => players === 4 ? 5 : 4;
+function deckFor(players) {
+  const m = topDigit(players);
+  const d = [];
+  for (let a = 0; a <= m; a++) for (let b = 0; b <= m; b++) d.push(a * 10 + b);
+  return d;
+}
+function shuffle(a, rng) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function followable(hand, lead) {
+  if (lead === void 0) return [...hand];
+  const ld = digits(lead);
+  const same = hand.filter((c) => digits(c).some((d) => ld.includes(d)));
+  return same.length ? same : [...hand];
+}
+function judge(cards, tiePoints = TIE_POINTS) {
+  const k = [0, 0, 0, 0, 0, 0];
+  for (const c of cards) for (const d of digits(c)) k[d]++;
+  const count = Math.max(...k);
+  const top = k.map((x, i) => x === count ? i : -1).filter((i) => i >= 0);
+  const pts = cards.map(() => 0);
+  let w = -1;
+  if (top.length > 1) {
+    cards.forEach((c, i) => {
+      if (w < 0 || c < cards[w]) w = i;
+    });
+    pts[w] = tiePoints;
+  } else {
+    const d = top[0];
+    cards.forEach((c, i) => {
+      if (digits(c).includes(d)) {
+        pts[i] = 1;
+        if (w < 0 || c > cards[w]) w = i;
+      }
+    });
+    pts[w] = 2;
+  }
+  return { winner: w, points: pts, tie: top.length > 1, top, count, counts: k };
+}
+function nextRoundLead(scores, prevLead) {
+  const P = scores.length;
+  const m = Math.min(...scores);
+  for (let i = 1; i <= P; i++) {
+    const p = (prevLead + i) % P;
+    if (scores[p] === m) return { lowest: p, lead: (p + 1) % P };
+  }
+  throw new Error("unreachable");
+}
+function deal(s) {
+  const d = s.decks[s.round - 1];
+  s.hands = Array.from({ length: s.players }, (_, p) => d.slice(p * HAND_SIZE, (p + 1) * HAND_SIZE).sort((a, b) => a - b));
+  s.rest = d.slice(s.players * HAND_SIZE);
+  s.table = [];
+  s.roundScores.push(Array(s.players).fill(0));
+}
+function init3(config, rng = Math.random) {
+  const P = config.players === 3 ? 3 : 4;
+  const first = config.first !== void 0 && config.first >= 0 && config.first < P ? config.first : Math.floor(rng() * P);
+  const s = {
+    config: { players: P, first },
+    players: P,
+    round: 1,
+    roundLead: first,
+    lead: first,
+    hands: [],
+    rest: [],
+    table: [],
+    scores: Array(P).fill(0),
+    roundScores: [],
+    log: [],
+    decks: Array.from({ length: ROUNDS2 }, () => shuffle(deckFor(P), rng)),
+    over: null
+  };
+  deal(s);
+  return s;
+}
+function toAct2(s) {
+  if (s.over) return [];
+  return [(s.lead + s.table.length) % s.players];
+}
+function legalMoves3(s, seat) {
+  if (!toAct2(s).includes(seat)) return [];
+  return followable(s.hands[seat], s.table[0]).map((card) => ({ card }));
+}
+function placesOf(scores, last) {
+  const better = (a, b) => scores[a] > scores[b] || scores[a] === scores[b] && last[a] > last[b];
+  return scores.map((_, p) => 1 + scores.filter((_2, q) => better(q, p)).length);
+}
+function finalResult(s) {
+  const places = placesOf(s.scores, s.roundScores[ROUNDS2 - 1]);
+  const top = places.map((x, p) => x === 1 ? p : -1).filter((p) => p >= 0);
+  return {
+    winner: top.length === 1 ? top[0] : null,
+    reason: top.length === 1 ? "points" : "shared",
+    places,
+    detail: { winners: top, scores: [...s.scores] }
+  };
+}
+function forfeitResult(s, loser, reason) {
+  const others = s.scores.map((x, p) => p === loser ? -Infinity : x);
+  const cur = s.roundScores[s.round - 1] ?? s.scores.map(() => 0);
+  const places = placesOf(others, cur.map((x, p) => p === loser ? -Infinity : x));
+  const top = places.map((x, p) => x === 1 ? p : -1).filter((p) => p >= 0);
+  return { winner: top.length === 1 ? top[0] : null, reason, places, detail: { loser, winners: top, scores: [...s.scores] } };
+}
+function play3(s0, seat, m) {
+  if (s0.over) return { ok: false, reason: "over" };
+  if (!toAct2(s0).includes(seat)) return { ok: false, reason: "turn" };
+  const card = m?.card;
+  if (typeof card !== "number" || !s0.hands[seat].includes(card)) return { ok: false, reason: "card" };
+  if (!followable(s0.hands[seat], s0.table[0]).includes(card)) return { ok: false, reason: "follow" };
+  const s = structuredClone(s0);
+  s.hands[seat] = s.hands[seat].filter((c) => c !== card);
+  s.table.push(card);
+  if (s.table.length < s.players) return { ok: true, state: s };
+  const P = s.players;
+  const j = judge(s.table);
+  const mult = s.round === ROUNDS2 ? 2 : 1;
+  const bySeat = Array(P).fill(0);
+  const cards = Array(P).fill(0);
+  s.table.forEach((c, i) => {
+    const p = (s.lead + i) % P;
+    cards[p] = c;
+    bySeat[p] = j.points[i] * mult;
+  });
+  const winner = (s.lead + j.winner) % P;
+  bySeat.forEach((x, p) => {
+    s.scores[p] += x;
+    s.roundScores[s.round - 1][p] += x;
+  });
+  s.log.push({ round: s.round, trick: HAND_SIZE - s.hands[0].length, lead: s.lead, cards, winner, points: bySeat, tie: j.tie, top: j.top, count: j.count });
+  s.table = [];
+  s.lead = winner;
+  if (s.hands[0].length === 0) {
+    if (s.round === ROUNDS2) s.over = finalResult(s);
+    else {
+      const n = nextRoundLead(s.scores, s.roundLead);
+      s.round++;
+      s.roundLead = n.lead;
+      s.lead = n.lead;
+      deal(s);
+    }
+  }
+  return { ok: true, state: s };
+}
+function view2(s, seat) {
+  const seen = [...s.log.filter((r) => r.round === s.round).flatMap((r) => r.cards), ...s.table];
+  return {
+    seat,
+    players: s.players,
+    round: s.round,
+    roundLead: s.roundLead,
+    lead: s.lead,
+    toAct: toAct2(s),
+    myHand: seat === null ? null : [...s.hands[seat]],
+    handCounts: s.hands.map((h) => h.length),
+    table: [...s.table],
+    scores: [...s.scores],
+    roundScores: s.roundScores.map((r) => [...r]),
+    log: structuredClone(s.log),
+    over: s.over,
+    seen
+  };
+}
+var numberTrick = {
+  id: "number-trick",
+  name: "넘버 트릭",
+  players: { min: 3, max: 4 },
+  init: init3,
+  toAct: toAct2,
+  legalMoves: legalMoves3,
+  play: play3,
+  result: (s) => s.over,
+  view: view2,
+  bot: (s, seat, level, rng) => toAct2(s).includes(seat) ? numberTrickBot(view2(s, seat), level, rng) : null
+};
+
 // src/games/index.ts
+var seatCount = (spec2, config) => spec2.seats?.(config) ?? 2;
 var GAME_SPECS = {
   "sudoku-duel": { def: sudokuDuel, makeConfig: (first) => ({ first }) },
   "one-two-three-poker": {
     def: oneTwoThreePoker,
     makeConfig: (first, o) => ({ first, bestOf: Number(o.bestOf) === 1 ? 1 : 3 })
+  },
+  "number-trick": {
+    def: numberTrick,
+    makeConfig: (first, o) => {
+      const players = Number(o.players) === 3 ? 3 : 4;
+      return { players, first: first < players ? first : 0 };
+    },
+    seats: (c) => c.players === 3 ? 3 : 4,
+    forfeit: (s, loser, reason) => forfeitResult(s, loser, reason)
   }
 };
 
@@ -400,10 +598,14 @@ var TIME_PRESETS = {
 };
 var LIVE_TIME_OPTIONS = {
   "sudoku-duel": ["none", "m30", "m60", "t3", "t5", "t10"],
-  "one-two-three-poker": ["none", "m60", "m120"]
+  "one-two-three-poker": ["none", "m60", "m120"],
+  "number-trick": ["none", "m30", "m60"]
 };
 var ASYNC_TIME_OPTIONS = ["a12", "a24", "a72"];
 var RANKED_TIME = "m60";
+var RANKED_OPTIONS = {
+  "number-trick": (o) => ({ players: o.players === "3" ? "3" : "4" })
+};
 var ASYNC_GAMES = ["sudoku-duel"];
 function limitMs(tc, clock, seat) {
   if (tc.kind === "move") return tc.sec * 1e3;
@@ -411,16 +613,33 @@ function limitMs(tc, clock, seat) {
   if (tc.kind === "total") return clock.bank[seat];
   return Infinity;
 }
-function advanceClock(tc, clock, toAct2, mover, now) {
-  if (tc.kind === "none") return { clock: null, deadline0: null, deadline1: null };
-  const c = clock ? structuredClone(clock) : { since: [null, null], bank: tc.kind === "total" ? [tc.sec * 1e3, tc.sec * 1e3] : [0, 0] };
+function advanceClock(tc, clock, toAct3, mover, now, seats = 2) {
+  if (tc.kind === "none") return { clock: null, ...noDeadlines(seats) };
+  const all = Array.from({ length: seats }, (_, p) => p);
+  const c = clock ? structuredClone(clock) : { since: all.map(() => null), bank: all.map(() => tc.kind === "total" ? tc.sec * 1e3 : 0) };
   if (mover !== null && tc.kind === "total" && c.since[mover] !== null) c.bank[mover] = Math.max(0, c.bank[mover] - (now - c.since[mover]));
-  for (const p of [0, 1]) {
-    if (!toAct2.includes(p)) c.since[p] = null;
+  for (const p of all) {
+    if (!toAct3.includes(p)) c.since[p] = null;
     else if (c.since[p] === null || p === mover) c.since[p] = now;
   }
   const dl = (p) => c.since[p] === null ? null : new Date(c.since[p] + limitMs(tc, c, p)).toISOString();
-  return { clock: c, deadline0: dl(0), deadline1: dl(1) };
+  return { clock: c, ...Object.fromEntries(all.map((p) => [DEADLINE_COLS[p], dl(p)])) };
+}
+var SEAT_COLS = ["seat0", "seat1", "seat2", "seat3"];
+var DEADLINE_COLS = ["deadline0", "deadline1", "deadline2", "deadline3"];
+function noDeadlines(seats = 2) {
+  return Object.fromEntries(DEADLINE_COLS.slice(0, Math.max(2, seats)).map((k) => [k, null]));
+}
+function seatIds(m) {
+  return SEAT_COLS.slice(0, m.seats ?? 2).map((k) => m[k] ?? null);
+}
+function deadlinesOf(m) {
+  return DEADLINE_COLS.slice(0, m.seats ?? 2).map((k) => m[k] ?? null);
+}
+function timeoutLoser(m, now) {
+  const d = deadlinesOf(m).map((x) => x ? Date.parse(x) : Infinity);
+  const min = Math.min(...d);
+  return min < now ? d.indexOf(min) : null;
 }
 function timeoutResult(m, now) {
   const d = [m.deadline0, m.deadline1].map((x) => x ? Date.parse(x) : Infinity);
@@ -447,13 +666,18 @@ function spec(game) {
   return g;
 }
 function seatOf(m, user) {
-  if (m.seat0 === user) return 0;
-  if (m.seat1 === user) return 1;
-  return null;
+  const i = seatIds(m).indexOf(user);
+  return i < 0 ? null : i;
+}
+function forfeit(g, state, loser, seats, reason) {
+  if (seats === 2) return { winner: loser === 0 ? 1 : 0, reason };
+  if (g.forfeit) return g.forfeit(state, loser, reason);
+  return { winner: null, reason, places: Array.from({ length: seats }, (_, p) => p === loser ? seats : 1) };
 }
 async function createMatch(db, user, input, rand = Math.random) {
   const g = spec(input.game);
-  const first = input.first === "me" ? 0 : input.first === "opp" ? 1 : rand() < 0.5 ? 0 : 1;
+  const seats = seatCount(g, g.makeConfig(0, input.options ?? {}));
+  const first = input.first === "me" ? 0 : input.first === "opp" ? 1 : Math.floor(rand() * seats);
   const config = g.makeConfig(first, input.options ?? {});
   const time = TIME_PRESETS[input.time ?? "none"];
   if (time?.kind === "async" && !ASYNC_GAMES.includes(input.game)) throw new ServiceError("time", "이 게임은 비동기 대국을 열지 않습니다.");
@@ -465,6 +689,7 @@ async function createMatch(db, user, input, rand = Math.random) {
     seed: Math.floor(rand() * 2 ** 31),
     seat0: user,
     seat1: null,
+    ...seats > 2 ? { seat2: null, seat3: null, seats } : {},
     invite_code: newInviteCode(rand),
     status: "waiting",
     is_public: input.public === true,
@@ -477,9 +702,21 @@ async function joinMatch(db, user, code) {
   const m = await db.getMatchByCode(code.replace(/\s/g, "").toUpperCase());
   if (!m || m.status !== "waiting") throw new ServiceError("code", "방 코드를 찾을 수 없습니다.", 404);
   if (seatOf(m, user) !== null) return getMatchView(db, user, m.id);
-  if (m.seat1 !== null) throw new ServiceError("full", "이미 두 사람이 모두 들어온 방입니다.", 409);
-  if (!await db.takeSeat(m.id, 1, user)) throw new ServiceError("full", "이미 두 사람이 모두 들어온 방입니다.", 409);
-  if (m.time_control.kind === "async") return begin(db, user, m);
+  const ids = seatIds(m);
+  const full = () => new ServiceError("full", ids.length > 2 ? "이미 모든 자리가 찬 방입니다." : "이미 두 사람이 모두 들어온 방입니다.", 409);
+  let seat = -1;
+  for (let i = 1; i < ids.length; i++) {
+    if (ids[i] !== null) continue;
+    if (await db.takeSeat(m.id, i, user)) {
+      seat = i;
+      break;
+    }
+  }
+  if (seat < 0) throw full();
+  if (m.time_control.kind === "async") {
+    const now = await db.getMatch(m.id);
+    if (now && seatIds(now).every((x) => x !== null)) return begin(db, user, now);
+  }
   await db.updateMatch(m.id, {});
   return getMatchView(db, user, m.id);
 }
@@ -488,13 +725,13 @@ async function startMatch(db, user, id) {
   if (!m) throw new ServiceError("match", "방을 찾을 수 없습니다.", 404);
   if (m.created_by !== user) throw new ServiceError("host", "방장만 시작할 수 있습니다.", 403);
   if (m.status !== "waiting") throw new ServiceError("status", "이미 시작했거나 닫힌 방입니다.");
-  if (!m.seat1) throw new ServiceError("alone", "상대가 들어와야 시작할 수 있습니다.");
+  if (seatIds(m).some((x) => x === null)) throw new ServiceError("alone", (m.seats ?? 2) > 2 ? "모든 자리가 차야 시작할 수 있습니다." : "상대가 들어와야 시작할 수 있습니다.");
   return begin(db, user, m);
 }
 async function begin(db, user, m) {
   const g = spec(m.game);
   const state = replay(g.def, m.config, m.seed, []);
-  await db.updateMatch(m.id, { status: "playing", invite_code: null, ...advanceClock(m.time_control, null, g.def.toAct(state), null, Date.now()) });
+  await db.updateMatch(m.id, { status: "playing", invite_code: null, ...advanceClock(m.time_control, null, g.def.toAct(state), null, Date.now(), m.seats ?? 2) });
   return getMatchView(db, user, m.id);
 }
 async function leaveMatch(db, user, id) {
@@ -506,7 +743,7 @@ async function leaveMatch(db, user, id) {
   if (m.created_by === user) {
     await db.updateMatch(id, { status: "cancelled", invite_code: null });
   } else {
-    await db.updateMatch(id, { seat1: null });
+    await db.updateMatch(id, { [SEAT_COLS[seat]]: null });
   }
   return null;
 }
@@ -520,13 +757,15 @@ async function load(db, user, id, now = Date.now()) {
   const state = replay(g.def, m.config, m.seed, moves);
   if (m.status === "playing") {
     if (!m.clock && m.time_control.kind !== "none") {
-      const patch = advanceClock(m.time_control, null, g.def.toAct(state), null, now);
+      const patch = advanceClock(m.time_control, null, g.def.toAct(state), null, now, m.seats ?? 2);
       await db.updateMatch(id, patch);
       m = { ...m, ...patch };
     }
-    const timeout = timeoutResult(m, now);
+    const n = m.seats ?? 2;
+    const loser = n > 2 ? timeoutLoser(m, now) : null;
+    const timeout = n > 2 ? loser === null ? null : forfeit(g, state, loser, n, "timeout") : timeoutResult(m, now);
     if (timeout) {
-      const patch = { status: "over", result: timeout, deadline0: null, deadline1: null };
+      const patch = { status: "over", result: timeout, ...noDeadlines(n) };
       await db.updateMatch(id, patch);
       m = (m.ranked ? await db.getMatch(id) : null) ?? { ...m, ...patch };
     }
@@ -534,30 +773,30 @@ async function load(db, user, id, now = Date.now()) {
   return { m, seat, g, moves, state };
 }
 async function toView(db, m, seat, def, state, moveCount) {
-  const ids = [m.seat0, m.seat1].filter((x) => !!x);
-  const nick = await db.nicknames(ids);
+  const all = seatIds(m);
+  const nick = await db.nicknames(all.filter((x) => !!x));
   const playing = m.status === "playing";
-  const toAct2 = playing ? def.toAct(state) : [];
+  const toAct3 = playing ? def.toAct(state) : [];
   return {
     id: m.id,
     game: m.game,
     status: m.status,
     seat,
-    names: [m.seat0, m.seat1].map((u) => u ? nick[u] ?? "이름 없음" : null),
+    names: all.map((u) => u ? nick[u] ?? "이름 없음" : null),
     view: def.view(state, seat),
-    legal: toAct2.includes(seat) ? def.legalMoves(state, seat) : [],
-    toAct: toAct2,
+    legal: toAct3.includes(seat) ? def.legalMoves(state, seat) : [],
+    toAct: toAct3,
     result: m.result ?? def.result(state),
     moveCount,
     inviteCode: m.status === "waiting" ? m.invite_code : null,
-    host: m.created_by === (seat === 0 ? m.seat0 : m.seat1),
+    host: m.created_by === all[seat],
     isPublic: m.is_public,
     ranked: m.ranked,
     ratingChange: m.rating_change ?? null,
     timeControl: m.time_control ?? { kind: "none" },
     clock: m.status === "playing" && m.clock ? {
-      deadline: [m.deadline0, m.deadline1].map((d) => d ? Date.parse(d) : null),
-      bank: m.time_control.kind === "total" ? [0, 1].map((p) => m.clock.since[p] === null ? m.clock.bank[p] : null) : [null, null],
+      deadline: deadlinesOf(m).map((d) => d ? Date.parse(d) : null),
+      bank: all.map((_, p) => m.time_control.kind === "total" && m.clock.since[p] === null ? m.clock.bank[p] : null),
       now: Date.now()
     } : null
   };
@@ -576,8 +815,8 @@ async function playMove(db, user, id, move) {
     if (!await db.insertMove(id, moves.length, seat, move)) continue;
     const result = g.def.result(r.state);
     const patch = { move_count: moves.length + 1 };
-    if (result) Object.assign(patch, { status: "over", result, deadline0: null, deadline1: null });
-    else Object.assign(patch, advanceClock(m.time_control, m.clock, g.def.toAct(r.state), seat, Date.now()));
+    if (result) Object.assign(patch, { status: "over", result, ...noDeadlines(m.seats ?? 2) });
+    else Object.assign(patch, advanceClock(m.time_control, m.clock, g.def.toAct(r.state), seat, Date.now(), m.seats ?? 2));
     await db.updateMatch(id, patch);
     const after = result && m.ranked ? await db.getMatch(id) ?? { ...m, ...patch } : { ...m, ...patch };
     return toView(db, after, seat, g.def, r.state, moves.length + 1);
@@ -587,15 +826,17 @@ async function playMove(db, user, id, move) {
 async function resign(db, user, id) {
   const { m, seat, g, state, moves } = await load(db, user, id);
   if (m.status !== "playing") throw new ServiceError("status", "끝난 대국입니다.");
-  const result = { winner: seat === 0 ? 1 : 0, reason: "resign" };
-  await db.updateMatch(id, { status: "over", result, deadline0: null, deadline1: null });
+  const result = forfeit(g, state, seat, m.seats ?? 2, "resign");
+  await db.updateMatch(id, { status: "over", result, ...noDeadlines(m.seats ?? 2) });
   const after = m.ranked ? await db.getMatch(id) ?? { ...m, status: "over", result } : { ...m, status: "over", result };
   return toView(db, after, seat, g.def, state, moves.length);
 }
-async function queueMatch(db, user, game, rand = Math.random) {
+async function queueMatch(db, user, game, rand = Math.random, options = {}) {
   const g = spec(game);
-  const first = rand() < 0.5 ? 0 : 1;
-  const matched = await db.tryPair(game, user, g.makeConfig(first, {}), Math.floor(rand() * 2 ** 31), TIME_PRESETS[RANKED_TIME]);
+  const opts = RANKED_OPTIONS[game]?.(options) ?? {};
+  const size = seatCount(g, g.makeConfig(0, opts));
+  const first = Math.floor(rand() * size);
+  const matched = await db.tryPair(game, user, g.makeConfig(first, opts), Math.floor(rand() * 2 ** 31), TIME_PRESETS[RANKED_TIME], size);
   return { matched };
 }
 async function unqueueMatch(db, user) {
@@ -617,8 +858,9 @@ async function replayMatch(db, user, id) {
     state = r.state;
     frames.push(g.def.view(state, seat));
   }
-  const nick = await db.nicknames([m.seat0, m.seat1].filter((x) => !!x));
-  return { game: m.game, seat, names: [m.seat0, m.seat1].map((u) => u ? nick[u] ?? "이름 없음" : null), frames, result: m.result };
+  const all = seatIds(m);
+  const nick = await db.nicknames(all.filter((x) => !!x));
+  return { game: m.game, seat, names: all.map((u) => u ? nick[u] ?? "이름 없음" : null), frames, result: m.result };
 }
 
 // src/server/edge.ts
@@ -639,7 +881,7 @@ function supabaseStore(sb) {
     getMatchByCode: async (code) => await one(sb.from("matches").select("*").eq("invite_code", code).maybeSingle()),
     insertMatch: async (row) => await one(sb.from("matches").insert(row).select("*").single()),
     takeSeat: async (id, seat, user) => {
-      const col = seat === 0 ? "seat0" : "seat1";
+      const col = SEAT_COLS[seat];
       const rows = await one(sb.from("matches").update({ [col]: user }).eq("id", id).is(col, null).select("id"));
       return rows.length === 1;
     },
@@ -661,7 +903,7 @@ function supabaseStore(sb) {
       const rows = await one(sb.from("profiles").select("id, nickname").in("id", ids));
       return Object.fromEntries(rows.map((r) => [r.id, r.nickname]));
     },
-    tryPair: async (game, user, config, seed, time) => await one(sb.rpc("try_pair", { p_game: game, p_user: user, p_config: config, p_seed: seed, p_time: time })),
+    tryPair: async (game, user, config, seed, time, size) => await one(sb.rpc("try_pair", { p_game: game, p_user: user, p_config: config, p_seed: seed, p_time: time, p_size: size })),
     unqueue: async (user) => {
       await one(sb.from("match_queue").delete().eq("user_id", user));
     }
@@ -698,7 +940,7 @@ Deno.serve(async (req) => {
       case "replay":
         return json(await replayMatch(db, user, String(body.id)));
       case "queue":
-        return json(await queueMatch(db, user, String(body.game)));
+        return json(await queueMatch(db, user, String(body.game), Math.random, typeof body.options === "object" && body.options ? body.options : {}));
       case "unqueue":
         await unqueueMatch(db, user);
         return json({ ok: true });

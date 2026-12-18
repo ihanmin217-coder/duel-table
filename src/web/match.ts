@@ -84,15 +84,25 @@ export function useLocalMatch(def: AnyGame, setup: MatchSetup<unknown>): Match &
     name: (seat) => seatName(setup.seats, seat),
     over: def.result(state) !== null,
     frames: () => {
-      // 같은 기기 2인은 파랑 시점, 봇 대전은 내 시점으로 봅니다
+      // 같은 기기 여럿은 0번(파랑) 시점, 봇 대전은 내 시점으로 봅니다
       const me = (humans[0] ?? 0) as Seat;
       return history.current.map((st) => def.view(st, me));
     },
   } as Match & { over: boolean; frames: () => unknown[] };
 }
 
+/** 좌석 색 이름 (같은 기기 여럿) */
+export const SEAT_COLORS = ['파랑', '빨강', '초록', '노랑'];
+/** 3인 이상 봇 대전의 봇 이름 */
+const BOT_NAMES = ['여우', '곰', '부엉이'];
+
 export function seatName(seats: SeatKind[], seat: Seat): string {
   const humans = seats.filter((s) => s.kind === 'human').length;
-  if (humans === 1) return seats[seat].kind === 'human' ? '나' : '봇';
-  return seat === 0 ? '파랑' : '빨강';
+  if (humans === 1) {
+    if (seats[seat].kind === 'human') return '나';
+    if (seats.length === 2) return '봇';
+    const k = seats.slice(0, seat).filter((s) => s.kind === 'bot').length;
+    return `${BOT_NAMES[k] ?? '봇'} 봇`;
+  }
+  return SEAT_COLORS[seat] ?? `${seat + 1}번`;
 }

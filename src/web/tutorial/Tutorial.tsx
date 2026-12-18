@@ -31,15 +31,17 @@ function useSandbox(game: GameEntry, make: () => unknown, bot: BotLevel | null, 
   }, [def]);
 
   const toAct = state == null ? [] : def.toAct(state);
-  const botTurn = bot && toAct.includes(1);
+  // 내 좌석(0)이 아닌 차례는 모두 봇이 둡니다 (3인 이상 게임은 봇이 여럿)
+  const botSeat = bot ? toAct.find((p) => p !== 0) : undefined;
+  const botTurn = botSeat !== undefined;
   useEffect(() => {
-    if (!botTurn || !def.bot) return;
+    if (botSeat === undefined || !def.bot) return;
     const t = setTimeout(() => {
-      const mv = def.bot!(ref.current, 1, bot!, rng);
-      if (mv) act(1, mv);
+      const mv = def.bot!(ref.current, botSeat, bot!, rng);
+      if (mv) act(botSeat, mv);
     }, 600);
     return () => clearTimeout(t);
-  }, [state, botTurn, def, bot, rng, act]);
+  }, [state, botTurn, botSeat, def, bot, rng, act]);
 
   const m: Match = {
     view: (seat) => def.view(state, seat),
@@ -48,7 +50,7 @@ function useSandbox(game: GameEntry, make: () => unknown, bot: BotLevel | null, 
     humans: [0],
     humanToAct: toAct.includes(0) ? [0] : [],
     waiting: bot ? '상대가 생각하는 중입니다…' : '',
-    name: (seat) => (seat === 0 ? '나' : '상대'),
+    name: (seat) => (seat === 0 ? '나' : game.seatsFor({}) > 2 ? `${['여우', '곰', '부엉이'][seat - 1] ?? '상대'} 봇` : '상대'),
   };
   return { m, state, moves, reset: () => { const s = make(); ref.current = s; setState(s, 0); } };
 }
@@ -90,8 +92,23 @@ function pokerSteps(game: GameEntry): Step[] {
   ];
 }
 
+function trickSteps(game: GameEntry): Step[] {
+  const card = (n: number) => game.rules.cards[n];
+  const make = () => game.def.init(game.makeConfig(0, { players: '4' }), mulberry32(Date.now() & 0xffff));
+  const tricks = (s: unknown) => (s as { log: unknown[] }).log?.length ?? 0;
+  return [
+    { title: card(0).title, text: card(0).text, svg: card(0).svg },
+    { title: card(1).title, text: card(1).text, svg: card(1).svg },
+    { title: card(2).title, text: `${card(2).text} 이번 트릭은 내가 선입니다. 손패에서 카드를 한 장 내 보세요. 낼 수 없는 카드는 눌리지 않습니다.`, play: { board: 'trick', make, bot: 'easy', goal: '첫 트릭 끝내기', done: (s) => tricks(s) >= 1 } },
+    { title: card(3).title, text: `${card(3).text} 가운데 숫자 개수를 보면서 가장 많은 숫자에 붙어 보세요.`, play: { board: 'trick', make, bot: 'easy', goal: '트릭 두 번 더 끝내기', done: (s) => tricks(s) >= 3 } },
+    { title: card(4).title, text: `${card(4).text} 동률을 만들 수 있을 것 같으면 가장 작은 카드를 노려 보세요.`, play: { board: 'trick', make, bot: 'easy', goal: '트릭 두 번 더 끝내기', done: (s) => tricks(s) >= 5 } },
+    { title: card(5).title, text: card(5).text, svg: card(5).svg },
+    { title: card(6).title, svg: card(6).svg, text: `${card(6).text} 이제 봇과 한 판 해 보거나, 로비에서 다른 사람들과 대국해 보세요.` },
+  ];
+}
+
 export function Tutorial({ game, onBot, onClose }: { game: GameEntry; onBot: () => void; onClose: () => void }) {
-  const steps = useMemo(() => (game.id === 'sudoku-duel' ? sudokuSteps(game) : pokerSteps(game)), [game]);
+  const steps = useMemo(() => (game.id === 'sudoku-duel' ? sudokuSteps(game) : game.id === 'number-trick' ? trickSteps(game) : pokerSteps(game)), [game]);
   const [i, setI] = useState(0);
   const step = steps[i];
   // 같은 판(board)을 쓰는 단계끼리는 이어서 둡니다. 설명만 있는 단계에서도 앞 판을 그대로 둡니다
