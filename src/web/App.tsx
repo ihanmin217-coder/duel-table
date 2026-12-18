@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { BotLevel, Seat } from '../core/game.js';
 import { GAMES, type GameEntry } from './registry.js';
 import { RulesDialog } from './rules/RulesDialog.js';
-import { useLocalMatch, type MatchSetup, type SeatKind } from './match.js';
+import { SEAT_COLORS, useLocalMatch, type MatchSetup, type SeatKind } from './match.js';
 import { api, ApiError, supabase, useAuth, type Profile } from './online/client.js';
 import { ReplayViewer } from './Replay.js';
 import { Tutorial } from './tutorial/Tutorial.js';
@@ -94,7 +94,12 @@ export function App() {
       <Tutorial
         game={g}
         onClose={() => setScreen({ kind: 'setup', game: g })}
-        onBot={() => setScreen({ kind: 'play', game: g, key: Date.now(), setup: { config: g.makeConfig(Math.random() < 0.5 ? 0 : 1, Object.fromEntries(g.options.map((o) => [o.key, o.choices[0].value]))), seats: [{ kind: 'human' }, { kind: 'bot', level: 'easy' }], seed: Date.now() } })}
+        onBot={() => {
+          const o = Object.fromEntries(g.options.map((x) => [x.key, x.choices[0].value]));
+          const n = g.seatsFor(o);
+          const seats: SeatKind[] = [{ kind: 'human' }, ...Array.from({ length: n - 1 }, () => ({ kind: 'bot', level: 'easy' }) as SeatKind)];
+          setScreen({ kind: 'play', game: g, key: Date.now(), setup: { config: g.makeConfig(Math.floor(Math.random() * n), o), seats, seed: Date.now() } });
+        }}
       />
     );
   } else if (screen.kind === 'settings')
@@ -220,13 +225,15 @@ function GameLobby({
       if (err) setMsg(err);
       return;
     }
-    const seats: SeatKind[] = mode === 'hot' ? [{ kind: 'human' }, { kind: 'human' }] : [{ kind: 'human' }, { kind: 'bot', level }];
+    const seats: SeatKind[] = Array.from({ length: n }, (_, i) => (mode === 'hot' || i === 0 ? { kind: 'human' } : { kind: 'bot', level }));
     const seed = Date.now();
-    const firstSeat: Seat = first === 'R' ? (Math.random() < 0.5 ? 0 : 1) : (Number(first) as Seat);
+    const firstSeat: Seat = first === 'R' ? Math.floor(Math.random() * n) : (Number(first) as Seat);
     onStart({ config: game.makeConfig(firstSeat, extra), seats, seed });
   };
 
-  const who = mode === 'bot' ? ['나 (파랑)', '봇 (빨강)'] : mode === 'online' ? ['나', '친구'] : ['파랑', '빨강'];
+  const n = game.seatsFor(extra);
+  const who = mode === 'bot' ? (n === 2 ? ['나 (파랑)', '봇 (빨강)'] : ['나']) : mode === 'online' ? (n === 2 ? ['나', '친구'] : ['나 (방장)']) : SEAT_COLORS.slice(0, n === 2 ? 2 : 1);
+  const firstChoices = [...who.map((label, i) => ({ value: String(i), label })), { value: 'R', label: '무작위' }];
 
   return (
     <section className="lobby-page">
@@ -249,7 +256,7 @@ function GameLobby({
         label="대전 방식"
         value={mode}
         onChange={(v) => setMode(v as 'hot' | 'bot' | 'online')}
-        choices={[{ value: 'online', label: '온라인' }, { value: 'bot', label: '봇과 대전' }, { value: 'hot', label: '같은 기기 2인' }]}
+        choices={[{ value: 'online', label: '온라인' }, { value: 'bot', label: n === 2 ? '봇과 대전' : `봇 ${n - 1}명과 대전` }, { value: 'hot', label: `같은 기기 ${n}인` }]}
       />
       {mode === 'online' && (
         <Choice
@@ -291,7 +298,7 @@ function GameLobby({
         label={game.firstLabel}
         value={first}
         onChange={(v) => setFirst(v as '0' | '1' | 'R')}
-        choices={[{ value: '0', label: who[0] }, { value: '1', label: who[1] }, { value: 'R', label: '무작위' }]}
+        choices={firstChoices}
       />
       {game.options.map((o) => (
         <Choice key={o.key} label={o.label} value={extra[o.key]} onChange={(v) => setExtra({ ...extra, [o.key]: v })} choices={o.choices} />

@@ -6,7 +6,7 @@
  * - 상태 전체는 브라우저로 보내지 않고, 요청한 사람 좌석의 view만 보냅니다.
  */
 import { replay, type GameResult, type RecordedMove, type Seat } from '../core/game.js';
-import { GAME_SPECS } from '../games/index.js';
+import { GAME_SPECS, seatCount, type GameSpec } from '../games/index.js';
 
 /**
  * 시간 규칙. 실시간은 짧은 시계가 붙은 턴제이고, 비동기는 긴 시계가 붙은 턴제입니다.
@@ -43,11 +43,16 @@ export const TIME_PRESETS: Record<string, TimeControl> = {
 export const LIVE_TIME_OPTIONS: Record<string, string[]> = {
   'sudoku-duel': ['none', 'm30', 'm60', 't3', 't5', 't10'],
   'one-two-three-poker': ['none', 'm60', 'm120'],
+  'number-trick': ['none', 'm30', 'm60'],
 };
 /** 비동기 한 수 시간 */
 export const ASYNC_TIME_OPTIONS = ['a12', 'a24', 'a72'];
 /** 랜덤 매칭(랭크전)의 시간 규칙 */
 export const RANKED_TIME = 'm60';
+/** 랭크전에서 고를 수 있는 설정 (넘버 트릭: 3인·4인 대기열이 따로) */
+export const RANKED_OPTIONS: Record<string, (o: Record<string, string>) => Record<string, string>> = {
+  'number-trick': (o) => ({ players: o.players === '3' ? '3' : '4' }),
+};
 /** 비동기 대국을 열 수 있는 게임. 포커는 한 판에 행동이 많아 실시간만 엽니다 (기획서 제안) */
 export const ASYNC_GAMES = ['sudoku-duel'];
 
@@ -62,16 +67,42 @@ export function limitMs(tc: TimeControl, clock: Clock, seat: Seat): number {
  * 한 수가 끝난 뒤(또는 대국 시작 때, mover=null) 시계를 넘깁니다.
  * 동시에 행동하는 게임(포커 카드 제출)에서는 아직 행동하지 않은 사람의 시계가 그대로 흐릅니다.
  */
-export function advanceClock(tc: TimeControl, clock: Clock | null, toAct: Seat[], mover: Seat | null, now: number) {
-  if (tc.kind === 'none') return { clock: null, deadline0: null, deadline1: null };
-  const c: Clock = clock ? structuredClone(clock) : { since: [null, null], bank: tc.kind === 'total' ? [tc.sec * 1000, tc.sec * 1000] : [0, 0] };
+export function advanceClock(tc: TimeControl, clock: Clock | null, toAct: Seat[], mover: Seat | null, now: number, seats = 2) {
+  if (tc.kind === 'none') return { clock: null, ...noDeadlines(seats) };
+  const all = Array.from({ length: seats }, (_, p) => p as Seat);
+  const c: Clock = clock ? structuredClone(clock) : { since: all.map(() => null), bank: all.map(() => (tc.kind === 'total' ? tc.sec * 1000 : 0)) };
   if (mover !== null && tc.kind === 'total' && c.since[mover] !== null) c.bank[mover] = Math.max(0, c.bank[mover] - (now - c.since[mover]!));
-  for (const p of [0, 1] as Seat[]) {
+  for (const p of all) {
     if (!toAct.includes(p)) c.since[p] = null;
     else if (c.since[p] === null || p === mover) c.since[p] = now;
   }
   const dl = (p: Seat) => (c.since[p] === null ? null : new Date(c.since[p]! + limitMs(tc, c, p)).toISOString());
-  return { clock: c, deadline0: dl(0), deadline1: dl(1) };
+  return { clock: c, ...(Object.fromEntries(all.map((p) => [DEADLINE_COLS[p], dl(p)])) as Deadlines) };
+}
+
+export const SEAT_COLS = ['seat0', 'seat1', 'seat2', 'seat3'] as const;
+export const DEADLINE_COLS = ['deadline0', 'deadline1', 'deadline2', 'deadline3'] as const;
+type Deadlines = { deadline0: string | null; deadline1: string | null; deadline2?: string | null; deadline3?: string | null };
+
+/** 마감을 모두 지웁니다 (대국이 끝났을 때) */
+export function noDeadlines(seats = 2): Deadlines {
+  return Object.fromEntries(DEADLINE_COLS.slice(0, Math.max(2, seats)).map((k) => [k, null])) as unknown as Deadlines;
+}
+
+/** 좌석별 사용자 id (빈 자리는 null) */
+export function seatIds(m: MatchRow): (string | null)[] {
+  return SEAT_COLS.slice(0, m.seats ?? 2).map((k) => m[k] ?? null);
+}
+
+export function deadlinesOf(m: Pick<MatchRow, 'deadline0' | 'deadline1' | 'deadline2' | 'deadline3' | 'seats'>): (string | null)[] {
+  return DEADLINE_COLS.slice(0, m.seats ?? 2).map((k) => m[k] ?? null);
+}
+
+/** 3인 이상 대국에서 가장 먼저 마감을 넘긴 좌석 */
+export function timeoutLoser(m: Pick<MatchRow, 'deadline0' | 'deadline1' | 'deadline2' | 'deadline3' | 'seats'>, now: number): Seat | null {
+  const d = deadlinesOf(m).map((x) => (x ? Date.parse(x) : Infinity));
+  const min = Math.min(...d);
+  return min < now ? (d.indexOf(min) as Seat) : null;
 }
 
 /** 시간을 넘긴 사람이 있으면 결과. 둘 다 넘겼으면 먼저 넘긴 사람이 집니다 */
@@ -89,6 +120,11 @@ export interface MatchRow {
   seed: number;
   seat0: string | null;
   seat1: string | null;
+  /** 3인 이상 게임의 좌석 */
+  seat2?: string | null;
+  seat3?: string | null;
+  /** 좌석 수 (기본 2) */
+  seats?: number;
   invite_code: string | null;
   status: 'waiting' | 'playing' | 'over' | 'cancelled';
   is_public: boolean;
@@ -101,6 +137,8 @@ export interface MatchRow {
   /** 좌석별 이번 차례 마감 시각 (DB의 시간 초과 작업도 이 값을 봅니다) */
   deadline0: string | null;
   deadline1: string | null;
+  deadline2?: string | null;
+  deadline3?: string | null;
   result: GameResult | null;
   move_count: number;
   created_by: string;
@@ -110,7 +148,7 @@ export interface MatchRow {
 export interface Store {
   getMatch(id: string): Promise<MatchRow | null>;
   getMatchByCode(code: string): Promise<MatchRow | null>;
-  insertMatch(row: Omit<MatchRow, 'id' | 'result' | 'move_count' | 'ranked' | 'rating_change' | 'clock' | 'deadline0' | 'deadline1'>): Promise<MatchRow>;
+  insertMatch(row: Omit<MatchRow, 'id' | 'result' | 'move_count' | 'ranked' | 'rating_change' | 'clock' | 'deadline0' | 'deadline1' | 'deadline2' | 'deadline3'>): Promise<MatchRow>;
   /** 빈 자리에 앉힙니다. 이미 차 있으면 false */
   takeSeat(id: string, seat: Seat, user: string): Promise<boolean>;
   updateMatch(id: string, patch: Partial<MatchRow>): Promise<void>;
@@ -118,8 +156,8 @@ export interface Store {
   /** n번째 수를 저장합니다. 같은 n이 이미 있으면(동시에 둔 경우) false */
   insertMove(id: string, n: number, seat: Seat, move: unknown): Promise<boolean>;
   nicknames(ids: string[]): Promise<Record<string, string>>;
-  /** 같은 게임을 기다리는 사람이 있으면 바로 랭크전을 만들어 id를 돌려주고, 없으면 대기열에 넣고 null */
-  tryPair(game: string, user: string, config: unknown, seed: number, time: TimeControl): Promise<string | null>;
+  /** 같은 게임·인원을 기다리는 사람이 size-1명 있으면 바로 랭크전을 만들어 id를 돌려주고, 없으면 대기열에 넣고 null */
+  tryPair(game: string, user: string, config: unknown, seed: number, time: TimeControl, size: number): Promise<string | null>;
   unqueue(user: string): Promise<void>;
 }
 
@@ -150,7 +188,7 @@ export interface MatchView {
   /** 로비 방 목록에 보이는 공개 방인지 */
   isPublic: boolean;
   ranked: boolean;
-  /** 랭크전이 끝난 뒤 [0번 좌석, 1번 좌석] 점수 변화 */
+  /** 랭크전이 끝난 뒤 좌석별 점수 변화 */
   ratingChange: number[] | null;
   timeControl: TimeControl;
   /** 좌석별 마감 시각(ms)과, 각자 시간일 때 차례가 아닌 사람의 남은 시간(ms) */
@@ -173,9 +211,15 @@ function spec(game: string) {
 }
 
 function seatOf(m: MatchRow, user: string): Seat | null {
-  if (m.seat0 === user) return 0;
-  if (m.seat1 === user) return 1;
-  return null;
+  const i = seatIds(m).indexOf(user);
+  return i < 0 ? null : (i as Seat);
+}
+
+/** 한 사람이 기권·시간 초과로 빠질 때의 결과. 2인 게임은 상대 승리 */
+function forfeit(g: GameSpec, state: unknown, loser: Seat, seats: number, reason: string): GameResult {
+  if (seats === 2) return { winner: loser === 0 ? 1 : 0, reason };
+  if (g.forfeit) return g.forfeit(state, loser, reason);
+  return { winner: null, reason, places: Array.from({ length: seats }, (_, p) => (p === loser ? seats : 1)) };
 }
 
 export async function createMatch(
@@ -185,8 +229,9 @@ export async function createMatch(
   rand: () => number = Math.random,
 ): Promise<MatchView> {
   const g = spec(input.game);
+  const seats = seatCount(g, g.makeConfig(0, input.options ?? {}));
   // 만든 사람은 0번 좌석. 선은 선택에 따라 정합니다.
-  const first: Seat = input.first === 'me' ? 0 : input.first === 'opp' ? 1 : rand() < 0.5 ? 0 : 1;
+  const first: Seat = input.first === 'me' ? 0 : input.first === 'opp' ? 1 : Math.floor(rand() * seats);
   const config = g.makeConfig(first, input.options ?? {});
   const time = TIME_PRESETS[input.time ?? 'none'];
   if (time?.kind === 'async' && !ASYNC_GAMES.includes(input.game)) throw new ServiceError('time', '이 게임은 비동기 대국을 열지 않습니다.');
@@ -198,6 +243,7 @@ export async function createMatch(
     seed: Math.floor(rand() * 2 ** 31),
     seat0: user,
     seat1: null,
+    ...(seats > 2 ? { seat2: null, seat3: null, seats } : {}),
     invite_code: newInviteCode(rand),
     status: 'waiting',
     is_public: input.public === true,
@@ -212,10 +258,20 @@ export async function joinMatch(db: Store, user: string, code: string): Promise<
   const m = await db.getMatchByCode(code.replace(/\s/g, '').toUpperCase());
   if (!m || m.status !== 'waiting') throw new ServiceError('code', '방 코드를 찾을 수 없습니다.', 404);
   if (seatOf(m, user) !== null) return getMatchView(db, user, m.id);
-  if (m.seat1 !== null) throw new ServiceError('full', '이미 두 사람이 모두 들어온 방입니다.', 409);
-  if (!(await db.takeSeat(m.id, 1, user))) throw new ServiceError('full', '이미 두 사람이 모두 들어온 방입니다.', 409);
-  // 비동기 대국은 두 사람이 동시에 접속해 있지 않아도 되도록 바로 시작합니다
-  if (m.time_control.kind === 'async') return begin(db, user, m);
+  const ids = seatIds(m);
+  const full = () => new ServiceError('full', ids.length > 2 ? '이미 모든 자리가 찬 방입니다.' : '이미 두 사람이 모두 들어온 방입니다.', 409);
+  // 빈 자리 중 앞자리부터 앉습니다. 동시에 들어오면 다음 빈 자리를 시도합니다
+  let seat = -1;
+  for (let i = 1; i < ids.length; i++) {
+    if (ids[i] !== null) continue;
+    if (await db.takeSeat(m.id, i as Seat, user)) { seat = i; break; }
+  }
+  if (seat < 0) throw full();
+  // 비동기 대국은 모두가 동시에 접속해 있지 않아도 되도록 다 차면 바로 시작합니다
+  if (m.time_control.kind === 'async') {
+    const now = await db.getMatch(m.id);
+    if (now && seatIds(now).every((x) => x !== null)) return begin(db, user, now);
+  }
   await db.updateMatch(m.id, {}); // 방장 화면이 알아차리도록 갱신 시각만 바꿉니다
   return getMatchView(db, user, m.id);
 }
@@ -226,7 +282,7 @@ export async function startMatch(db: Store, user: string, id: string): Promise<M
   if (!m) throw new ServiceError('match', '방을 찾을 수 없습니다.', 404);
   if (m.created_by !== user) throw new ServiceError('host', '방장만 시작할 수 있습니다.', 403);
   if (m.status !== 'waiting') throw new ServiceError('status', '이미 시작했거나 닫힌 방입니다.');
-  if (!m.seat1) throw new ServiceError('alone', '상대가 들어와야 시작할 수 있습니다.');
+  if (seatIds(m).some((x) => x === null)) throw new ServiceError('alone', (m.seats ?? 2) > 2 ? '모든 자리가 차야 시작할 수 있습니다.' : '상대가 들어와야 시작할 수 있습니다.');
   return begin(db, user, m);
 }
 
@@ -234,7 +290,7 @@ export async function startMatch(db: Store, user: string, id: string): Promise<M
 async function begin(db: Store, user: string, m: MatchRow): Promise<MatchView> {
   const g = spec(m.game);
   const state = replay(g.def, m.config, m.seed, []);
-  await db.updateMatch(m.id, { status: 'playing', invite_code: null, ...advanceClock(m.time_control, null, g.def.toAct(state), null, Date.now()) });
+  await db.updateMatch(m.id, { status: 'playing', invite_code: null, ...advanceClock(m.time_control, null, g.def.toAct(state), null, Date.now(), m.seats ?? 2) });
   return getMatchView(db, user, m.id);
 }
 
@@ -248,7 +304,7 @@ export async function leaveMatch(db: Store, user: string, id: string): Promise<M
   if (m.created_by === user) {
     await db.updateMatch(id, { status: 'cancelled', invite_code: null });
   } else {
-    await db.updateMatch(id, { seat1: null });
+    await db.updateMatch(id, { [SEAT_COLS[seat]]: null });
   }
   return null;
 }
@@ -264,13 +320,15 @@ async function load(db: Store, user: string, id: string, now = Date.now()) {
   if (m.status === 'playing') {
     // 랜덤 매칭으로 바로 만들어진 대국은 처음 열 때 시계를 겁니다
     if (!m.clock && m.time_control.kind !== 'none') {
-      const patch = advanceClock(m.time_control, null, g.def.toAct(state), null, now);
+      const patch = advanceClock(m.time_control, null, g.def.toAct(state), null, now, m.seats ?? 2);
       await db.updateMatch(id, patch);
       m = { ...m, ...patch };
     }
-    const timeout = timeoutResult(m, now);
+    const n = m.seats ?? 2;
+    const loser = n > 2 ? timeoutLoser(m, now) : null;
+    const timeout = n > 2 ? (loser === null ? null : forfeit(g, state, loser, n, 'timeout')) : timeoutResult(m, now);
     if (timeout) {
-      const patch: Partial<MatchRow> = { status: 'over', result: timeout, deadline0: null, deadline1: null };
+      const patch: Partial<MatchRow> = { status: 'over', result: timeout, ...noDeadlines(n) };
       await db.updateMatch(id, patch);
       m = (m.ranked ? await db.getMatch(id) : null) ?? { ...m, ...patch };
     }
@@ -279,8 +337,8 @@ async function load(db: Store, user: string, id: string, now = Date.now()) {
 }
 
 async function toView(db: Store, m: MatchRow, seat: Seat, def: (typeof GAME_SPECS)[string]['def'], state: unknown, moveCount: number): Promise<MatchView> {
-  const ids = [m.seat0, m.seat1].filter((x): x is string => !!x);
-  const nick = await db.nicknames(ids);
+  const all = seatIds(m);
+  const nick = await db.nicknames(all.filter((x): x is string => !!x));
   const playing = m.status === 'playing';
   const toAct: Seat[] = playing ? def.toAct(state) : [];
   return {
@@ -288,14 +346,14 @@ async function toView(db: Store, m: MatchRow, seat: Seat, def: (typeof GAME_SPEC
     game: m.game,
     status: m.status,
     seat,
-    names: [m.seat0, m.seat1].map((u) => (u ? nick[u] ?? '이름 없음' : null)),
+    names: all.map((u) => (u ? nick[u] ?? '이름 없음' : null)),
     view: def.view(state, seat),
     legal: toAct.includes(seat) ? def.legalMoves(state, seat) : [],
     toAct,
     result: m.result ?? def.result(state),
     moveCount,
     inviteCode: m.status === 'waiting' ? m.invite_code : null,
-    host: m.created_by === (seat === 0 ? m.seat0 : m.seat1),
+    host: m.created_by === all[seat],
     isPublic: m.is_public,
     ranked: m.ranked,
     ratingChange: m.rating_change ?? null,
@@ -303,8 +361,8 @@ async function toView(db: Store, m: MatchRow, seat: Seat, def: (typeof GAME_SPEC
     clock:
       m.status === 'playing' && m.clock
         ? {
-            deadline: [m.deadline0, m.deadline1].map((d) => (d ? Date.parse(d) : null)),
-            bank: m.time_control.kind === 'total' ? [0, 1].map((p) => (m.clock!.since[p] === null ? m.clock!.bank[p] : null)) : [null, null],
+            deadline: deadlinesOf(m).map((d) => (d ? Date.parse(d) : null)),
+            bank: all.map((_, p) => (m.time_control.kind === 'total' && m.clock!.since[p] === null ? m.clock!.bank[p] : null)),
             now: Date.now(),
           }
         : null,
@@ -327,8 +385,8 @@ export async function playMove(db: Store, user: string, id: string, move: unknow
     if (!(await db.insertMove(id, moves.length, seat, move))) continue;
     const result = g.def.result(r.state);
     const patch: Partial<MatchRow> = { move_count: moves.length + 1 };
-    if (result) Object.assign(patch, { status: 'over', result, deadline0: null, deadline1: null });
-    else Object.assign(patch, advanceClock(m.time_control, m.clock, g.def.toAct(r.state), seat, Date.now()));
+    if (result) Object.assign(patch, { status: 'over', result, ...noDeadlines(m.seats ?? 2) });
+    else Object.assign(patch, advanceClock(m.time_control, m.clock, g.def.toAct(r.state), seat, Date.now(), m.seats ?? 2));
     await db.updateMatch(id, patch);
     // 랭크전이 끝났으면 DB가 계산한 점수 변화를 다시 읽어 옵니다
     const after = result && m.ranked ? (await db.getMatch(id)) ?? { ...m, ...patch } : { ...m, ...patch };
@@ -337,12 +395,12 @@ export async function playMove(db: Store, user: string, id: string, move: unknow
   throw new ServiceError('busy', '잠시 후 다시 시도해 주세요.', 409);
 }
 
-/** 기권: 상대 승리로 끝냅니다 */
+/** 기권: 2인 게임은 상대 승리, 3인 이상은 기권한 사람이 꼴찌로 끝냅니다 */
 export async function resign(db: Store, user: string, id: string): Promise<MatchView> {
   const { m, seat, g, state, moves } = await load(db, user, id);
   if (m.status !== 'playing') throw new ServiceError('status', '끝난 대국입니다.');
-  const result: GameResult = { winner: seat === 0 ? 1 : 0, reason: 'resign' };
-  await db.updateMatch(id, { status: 'over', result, deadline0: null, deadline1: null });
+  const result = forfeit(g, state, seat, m.seats ?? 2, 'resign');
+  await db.updateMatch(id, { status: 'over', result, ...noDeadlines(m.seats ?? 2) });
   const after = m.ranked ? (await db.getMatch(id)) ?? { ...m, status: 'over' as const, result } : { ...m, status: 'over' as const, result };
   return toView(db, after, seat, g.def, state, moves.length);
 }
@@ -352,10 +410,13 @@ export async function resign(db: Store, user: string, id: string): Promise<Match
  * 상대가 없으면 대기열에 남고, 화면이 몇 초마다 다시 불러 기다리는 중임을 알립니다.
  * 랭크전은 기본 설정(선 무작위)으로만 합니다.
  */
-export async function queueMatch(db: Store, user: string, game: string, rand: () => number = Math.random): Promise<{ matched: string | null }> {
+export async function queueMatch(db: Store, user: string, game: string, rand: () => number = Math.random, options: Record<string, string> = {}): Promise<{ matched: string | null }> {
   const g = spec(game);
-  const first: Seat = rand() < 0.5 ? 0 : 1;
-  const matched = await db.tryPair(game, user, g.makeConfig(first, {}), Math.floor(rand() * 2 ** 31), TIME_PRESETS[RANKED_TIME]);
+  // 랭크전은 인원(players) 말고는 기본 설정입니다
+  const opts = RANKED_OPTIONS[game]?.(options) ?? {};
+  const size = seatCount(g, g.makeConfig(0, opts));
+  const first = Math.floor(rand() * size) as Seat;
+  const matched = await db.tryPair(game, user, g.makeConfig(first, opts), Math.floor(rand() * 2 ** 31), TIME_PRESETS[RANKED_TIME], size);
   return { matched };
 }
 
@@ -383,6 +444,7 @@ export async function replayMatch(db: Store, user: string, id: string): Promise<
     state = r.state;
     frames.push(g.def.view(state, seat));
   }
-  const nick = await db.nicknames([m.seat0, m.seat1].filter((x): x is string => !!x));
-  return { game: m.game, seat, names: [m.seat0, m.seat1].map((u) => (u ? nick[u] ?? '이름 없음' : null)), frames, result: m.result };
+  const all = seatIds(m);
+  const nick = await db.nicknames(all.filter((x): x is string => !!x));
+  return { game: m.game, seat, names: all.map((u) => (u ? nick[u] ?? '이름 없음' : null)), frames, result: m.result };
 }

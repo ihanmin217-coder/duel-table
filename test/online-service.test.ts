@@ -7,7 +7,7 @@ import { mulberry32 } from '../src/core/game.js';
 function memStore(): Store & { moves: Map<string, RecordedMove<unknown>[]> } {
   const matches = new Map<string, MatchRow>();
   const moves = new Map<string, RecordedMove<unknown>[]>();
-  const queue: { user: string; game: string }[] = [];
+  const queue: { user: string; game: string; size: number }[] = [];
   let n = 0;
   return {
     moves,
@@ -21,7 +21,7 @@ function memStore(): Store & { moves: Map<string, RecordedMove<unknown>[]> } {
     },
     async takeSeat(id, seat, user) {
       const m = matches.get(id)!;
-      const k = seat === 0 ? 'seat0' : 'seat1';
+      const k = (['seat0', 'seat1', 'seat2', 'seat3'] as const)[seat];
       if (m[k]) return false;
       m[k] = user;
       return true;
@@ -36,18 +36,19 @@ function memStore(): Store & { moves: Map<string, RecordedMove<unknown>[]> } {
     },
     async nicknames(ids) { return Object.fromEntries(ids.map((i) => [i, `닉-${i}`])); },
     // DB의 try_pair와 같은 약속: 방금 짝지어진 대국이 있으면 그것, 기다리는 사람이 있으면 새 랭크전, 없으면 대기
-    async tryPair(game, user, config, seed, time) {
-      const mine = [...matches.values()].find((m) => m.ranked && m.status === 'playing' && m.game === game && (m.seat0 === user || m.seat1 === user));
+    async tryPair(game, user, config, seed, time, size) {
+      const mine = [...matches.values()].find((m) => m.ranked && m.status === 'playing' && m.game === game && [m.seat0, m.seat1, m.seat2, m.seat3].includes(user));
       if (mine) return mine.id;
-      const i = queue.findIndex((q) => q.game === game && q.user !== user);
-      if (i < 0) {
-        if (!queue.some((q) => q.user === user)) queue.push({ user, game });
+      const others = queue.filter((q) => q.game === game && q.size === size && q.user !== user);
+      if (others.length < size - 1) {
+        if (!queue.some((q) => q.user === user)) queue.push({ user, game, size });
         return null;
       }
-      const opp = queue[i].user;
-      queue.splice(0, queue.length, ...queue.filter((q) => q.user !== opp && q.user !== user));
+      const ppl = [...others.slice(0, size - 1).map((q) => q.user), user];
+      queue.splice(0, queue.length, ...queue.filter((q) => !ppl.includes(q.user)));
       const id = `m${++n}`;
-      matches.set(id, { id, game, config, seed, seat0: opp, seat1: user, invite_code: null, status: 'playing', is_public: false, ranked: true, rating_change: null, time_control: time, clock: null, deadline0: null, deadline1: null, result: null, move_count: 0, created_by: opp });
+      const seats = size > 2 ? { seat2: ppl[2] ?? null, seat3: ppl[3] ?? null, seats: size } : {};
+      matches.set(id, { id, game, config, seed, seat0: ppl[0], seat1: ppl[1], ...seats, invite_code: null, status: 'playing', is_public: false, ranked: true, rating_change: null, time_control: time, clock: null, deadline0: null, deadline1: null, result: null, move_count: 0, created_by: ppl[0] });
       moves.set(id, []);
       return id;
     },
@@ -165,6 +166,82 @@ describe('온라인 대국 서비스', () => {
     await unqueueMatch(db, 'C');
     expect(await queueMatch(db, 'D', 'one-two-three-poker')).toEqual({ matched: null });
     expect(await err(queueMatch(db, 'A', 'nope'))).toBe('game');
+  });
+
+  describe('넘버 트릭 (3~4인)', () => {
+    it('네 자리가 모두 차야 시작하고, 끝까지 두면 순위가 저장됩니다', async () => {
+      const db = memStore();
+      const a = await createMatch(db, 'A', { game: 'number-trick', first: 'random', options: { players: '4' } }, mulberry32(3));
+      expect(a.names).toEqual(['닉-A', null, null, null]);
+      const b = await joinMatch(db, 'B', a.inviteCode!);
+      expect(b.seat).toBe(1);
+      expect(await err(startMatch(db, 'A', a.id))).toBe('alone');
+      expect((await joinMatch(db, 'C', a.inviteCode!)).seat).toBe(2);
+      // 손님이 나가면 그 자리만 빕니다
+      await leaveMatch(db, 'B', a.id);
+      expect((await joinMatch(db, 'D', a.inviteCode!)).seat).toBe(1);
+      expect((await joinMatch(db, 'E', a.inviteCode!)).seat).toBe(3);
+      expect(await err(joinMatch(db, 'F', a.inviteCode!))).toBe('full');
+      let v = await startMatch(db, 'A', a.id);
+      expect(v.status).toBe('playing');
+      const users = ['A', 'D', 'C', 'E'];
+      // 남의 손패는 보이지 않습니다
+      const tv = v.view as { myHand: number[]; handCounts: number[] };
+      expect(tv.myHand).toHaveLength(8);
+      expect(JSON.stringify(v.view)).not.toContain('decks');
+      let guard = 0;
+      while (v.status === 'playing' && guard++ < 200) {
+        const who = users[v.toAct[0]];
+        const me = await getMatchView(db, who, a.id);
+        expect(await err(playMove(db, users[(v.toAct[0] + 1) % 4], a.id, me.legal[0]))).toBe('turn');
+        v = await playMove(db, who, a.id, me.legal[0]);
+      }
+      expect(v.status).toBe('over');
+      expect(v.moveCount).toBe(96);
+      expect(v.result?.places).toHaveLength(4);
+    });
+
+    it('한 사람이 기권하면 그 사람이 꼴찌로 끝납니다', async () => {
+      const db = memStore();
+      const a = await createMatch(db, 'A', { game: 'number-trick', first: 'me', options: { players: '3' } });
+      await joinMatch(db, 'B', a.inviteCode!);
+      await joinMatch(db, 'C', a.inviteCode!);
+      await startMatch(db, 'A', a.id);
+      const v = await resign(db, 'B', a.id);
+      expect(v.status).toBe('over');
+      expect(v.result?.places?.[1]).toBe(3);
+      expect(v.result?.reason).toBe('resign');
+    });
+
+    it('시간을 넘긴 사람이 꼴찌가 됩니다', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const T = Date.parse('2026-12-18T00:00:00Z');
+      vi.setSystemTime(T);
+      const db = memStore();
+      const a = await createMatch(db, 'A', { game: 'number-trick', first: 'me', options: { players: '3' }, time: 'm30' });
+      await joinMatch(db, 'B', a.inviteCode!);
+      await joinMatch(db, 'C', a.inviteCode!);
+      const s = await startMatch(db, 'A', a.id);
+      expect(s.clock?.deadline).toEqual([T + 30_000, null, null]);
+      vi.setSystemTime(T + 31_000);
+      const v = await getMatchView(db, 'C', a.id);
+      expect(v.result).toMatchObject({ reason: 'timeout', places: [3, 1, 1] });
+      vi.useRealTimers();
+    });
+
+    it('랭크전: 3인·4인 대기열이 따로이고, 다 모이면 시작합니다', async () => {
+      const db = memStore();
+      expect(await queueMatch(db, 'A', 'number-trick', Math.random, { players: '3' })).toEqual({ matched: null });
+      expect(await queueMatch(db, 'B', 'number-trick', Math.random, { players: '4' })).toEqual({ matched: null });
+      expect(await queueMatch(db, 'C', 'number-trick', Math.random, { players: '3' })).toEqual({ matched: null });
+      const { matched } = await queueMatch(db, 'D', 'number-trick', Math.random, { players: '3' });
+      expect(matched).not.toBeNull();
+      expect(await queueMatch(db, 'A', 'number-trick', Math.random, { players: '3' })).toEqual({ matched });
+      const v = await getMatchView(db, 'C', matched!);
+      expect(v.names).toHaveLength(3);
+      expect(v.ranked).toBe(true);
+      expect(await queueMatch(db, 'B', 'number-trick', Math.random, { players: '4' })).toEqual({ matched: null });
+    });
   });
 
   describe('시간 제한', () => {

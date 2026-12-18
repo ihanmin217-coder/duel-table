@@ -8,7 +8,7 @@
 // @ts-expect-error Deno에서 npm: 주소로 가져옵니다
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import type { RecordedMove } from '../core/game.js';
-import { createMatch, getMatchView, joinMatch, leaveMatch, playMove, queueMatch, replayMatch, resign, startMatch, unqueueMatch, ServiceError, type MatchRow, type Store } from './service.js';
+import { createMatch, getMatchView, joinMatch, leaveMatch, playMove, queueMatch, replayMatch, resign, startMatch, unqueueMatch, ServiceError, SEAT_COLS, type MatchRow, type Store } from './service.js';
 
 declare const Deno: { env: { get(k: string): string | undefined }; serve(h: (r: Request) => Promise<Response>): void };
 
@@ -33,7 +33,7 @@ function supabaseStore(sb: any): Store {
     getMatchByCode: async (code) => (await one(sb.from('matches').select('*').eq('invite_code', code).maybeSingle())) as MatchRow | null,
     insertMatch: async (row) => (await one(sb.from('matches').insert(row).select('*').single())) as MatchRow,
     takeSeat: async (id, seat, user) => {
-      const col = seat === 0 ? 'seat0' : 'seat1';
+      const col = SEAT_COLS[seat];
       const rows = (await one(sb.from('matches').update({ [col]: user }).eq('id', id).is(col, null).select('id'))) as unknown[];
       return rows.length === 1;
     },
@@ -55,8 +55,8 @@ function supabaseStore(sb: any): Store {
       const rows = (await one(sb.from('profiles').select('id, nickname').in('id', ids))) as { id: string; nickname: string }[];
       return Object.fromEntries(rows.map((r) => [r.id, r.nickname]));
     },
-    tryPair: async (game, user, config, seed, time) =>
-      (await one(sb.rpc('try_pair', { p_game: game, p_user: user, p_config: config, p_seed: seed, p_time: time }))) as string | null,
+    tryPair: async (game, user, config, seed, time, size) =>
+      (await one(sb.rpc('try_pair', { p_game: game, p_user: user, p_config: config, p_seed: seed, p_time: time, p_size: size }))) as string | null,
     unqueue: async (user) => {
       await one(sb.from('match_queue').delete().eq('user_id', user));
     },
@@ -95,7 +95,7 @@ Deno.serve(async (req: Request) => {
       case 'replay':
         return json(await replayMatch(db, user, String(body.id)));
       case 'queue':
-        return json(await queueMatch(db, user, String(body.game)));
+        return json(await queueMatch(db, user, String(body.game), Math.random, typeof body.options === 'object' && body.options ? body.options : {}));
       case 'unqueue':
         await unqueueMatch(db, user);
         return json({ ok: true });

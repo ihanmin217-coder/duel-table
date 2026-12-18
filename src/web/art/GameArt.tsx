@@ -65,3 +65,24 @@ export function PokerArt() {
     </svg>
   );
 }
+
+/** 넘버 트릭: 네 방향에서 모인 두 자리 카드 네 장 (가운데 형광펜 카드가 승자) */
+export function TrickArt() {
+  const card = (x: number, y: number, rot: number, n: string, hl = false) => (
+    <g transform={`rotate(${rot} ${x + 17} ${y + 25})`}>
+      {hl && <rect x={x - 3} y={y - 3} width="40" height="56" rx="7" fill="rgba(255,222,125,.9)" />}
+      <rect x={x} y={y} width="34" height="50" rx="5" fill="rgba(255,255,255,.95)" />
+      <text x={x + 17} y={y + 33} fontSize="19" fontWeight="700" textAnchor="middle" fill="#1f2d63">
+        {n}
+      </text>
+    </g>
+  );
+  return (
+    <svg viewBox="0 0 120 112" aria-hidden="true">
+      {card(43, 4, 0, '31')}
+      {card(6, 34, -12, '32')}
+      {card(80, 34, 12, '12')}
+      {card(43, 58, 0, '34', true)}
+    </svg>
+  );
+}

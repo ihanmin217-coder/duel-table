@@ -1,11 +1,13 @@
-import { SudokuArt, PokerArt } from './art/GameArt.js';
+import { SudokuArt, PokerArt, TrickArt } from './art/GameArt.js';
 /**
  * 화면에 올라가는 게임 목록. 새 게임은 엔진(GameDef)과 화면 컴포넌트를 만든 뒤 여기에 한 줄 추가합니다.
  */
 import type { ComponentType } from 'react';
 import type { Seat } from '../core/game.js';
 import type { Match } from './match.js';
-import { GAME_SPECS, type AnyGame } from '../games/index.js';
+import { GAME_SPECS, seatCount, type AnyGame } from '../games/index.js';
+import { NumberTrickGame } from './number-trick/NumberTrickGame.js';
+import { numberTrickRules } from './number-trick/rules.js';
 import { SudokuGame } from './sudoku/SudokuGame.js';
 import { PokerGame } from './poker/PokerGame.js';
 import type { RuleBook } from './rules/RulesDialog.js';
@@ -27,6 +29,10 @@ export interface GameEntry {
   options: { key: string; label: string; choices: { value: string; label: string }[] }[];
   def: AnyGame;
   makeConfig: (first: Seat, options: Record<string, string>) => unknown;
+  /** 이 설정의 좌석 수 (2인 게임은 2) */
+  seatsFor: (options: Record<string, string>) => number;
+  /** 랜덤 매칭에서 고를 수 있는 설정 (넘버 트릭: 인원) */
+  rankedOptions?: string[];
   Component: ComponentType<{ m: Match; onRematch?: () => void }>;
 }
 
@@ -43,6 +49,7 @@ export const GAMES: GameEntry[] = [
     firstLabel: '선공',
     options: [],
     ...GAME_SPECS['sudoku-duel'],
+    seatsFor: () => 2,
     Component: SudokuGame,
   },
   {
@@ -57,6 +64,23 @@ export const GAMES: GameEntry[] = [
     firstLabel: '1라운드 선',
     options: [{ key: 'bestOf', label: '대국 길이', choices: [{ value: '3', label: '3판 2선승' }, { value: '1', label: '한 판' }] }],
     ...GAME_SPECS['one-two-three-poker'],
+    seatsFor: () => 2,
     Component: PokerGame,
+  },
+  {
+    id: 'number-trick',
+    name: '넘버 트릭',
+    players: '3~4인',
+    tags: ['트릭테이킹', '카드', '다수결', '눈치 싸움'],
+    length: '3라운드 · 트릭 24번',
+    Art: TrickArt,
+    tagline: '나온 숫자를 모두 세어 가장 많은 숫자에 붙은 사람이 점수. 다수에 붙을지, 동률로 판을 깨고 혼자 4점을 가져갈지 고르세요.',
+    rules: numberTrickRules,
+    firstLabel: '1라운드 첫 선',
+    options: [{ key: 'players', label: '인원', choices: [{ value: '4', label: '4인' }, { value: '3', label: '3인' }] }],
+    rankedOptions: ['players'],
+    ...GAME_SPECS['number-trick'],
+    seatsFor: (o) => seatCount(GAME_SPECS['number-trick'], GAME_SPECS['number-trick'].makeConfig(0, o)),
+    Component: NumberTrickGame,
   },
 ];
