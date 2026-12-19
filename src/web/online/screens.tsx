@@ -594,7 +594,7 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
     <section className="ranked">
       <div className="queue-box">
         <h2>랜덤 매칭</h2>
-        <p className="sub">{rankedOpts.length ? '같은 인원을 기다리는 사람이 모이면 바로 대국합니다.' : '같은 게임을 기다리는 사람과 바로 대국합니다.'} 결과는 레이팅에 반영됩니다. 선은 무작위{game.options.length > rankedOpts.length ? ', 설정은 기본값' : ''}이고 {game.id === 'one-two-three-poker' ? '턴당' : '한 수에'} 60초씩입니다.</p>
+        <p className="sub">{rankedOpts.length ? '같은 인원을 기다리는 사람이 모이면 바로 대국합니다.' : '같은 게임을 기다리는 사람과 바로 대국합니다.'} 결과는 레이팅에 반영됩니다. 선은 {game.id === 'one-two-three-poker' ? '레이팅이 높은 사람(같으면 무작위)' : '무작위'}{game.options.length > rankedOpts.length ? ', 설정은 기본값' : ''}이고 {game.id === 'one-two-three-poker' ? '턴당' : '한 수에'} 60초씩입니다.</p>
         {rankedOpts.map((o) => (
           <div key={o.key} className="opt" role="radiogroup" aria-label={o.label}>
             {o.choices.map((c) => (
