@@ -4,7 +4,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3';
 import { SMTPClient } from 'https://deno.land/x/denomailer@1.6.0/mod.ts';
 
-const SITE = 'https://duel-table.netlify.app';
+const SITE = 'https://rule-house.netlify.app';
 const GAME_NAMES: Record<string, string> = { 'sudoku-duel': '스도쿠 듀얼', 'one-two-three-poker': '1·2·3 포커' };
 
 Deno.serve(async (req) => {
@@ -66,7 +66,7 @@ Deno.serve(async (req) => {
         const host = Deno.env.get('SMTP_HOST') ?? 'smtp.naver.com';
         const from = Deno.env.get('SMTP_FROM') ?? (smtpUser.includes('@') ? smtpUser : `${smtpUser}@naver.com`);
         const client = new SMTPClient({ connection: { hostname: host, port: Number(Deno.env.get('SMTP_PORT') ?? 465), tls: true, auth: { username: smtpUser, password: smtpPass } } });
-        await client.send({ from: `duel-table <${from}>`, to, subject: title, content: `${body}\n\n대국으로 가기: ${url}\n\n알림은 사이트의 내 설정에서 끌 수 있습니다.` });
+        await client.send({ from: `룰-하우스 <${from}>`, to, subject: title, content: `${body}\n\n대국으로 가기: ${url}\n\n알림은 사이트의 내 설정에서 끌 수 있습니다.` });
         await client.close();
         out.email = 'ok';
       }
