@@ -55,8 +55,8 @@ function supabaseStore(sb: any): Store {
       const rows = (await one(sb.from('profiles').select('id, nickname').in('id', ids))) as { id: string; nickname: string }[];
       return Object.fromEntries(rows.map((r) => [r.id, r.nickname]));
     },
-    tryPair: async (game, user, config, seed, time, size) =>
-      (await one(sb.rpc('try_pair', { p_game: game, p_user: user, p_config: config, p_seed: seed, p_time: time, p_size: size }))) as string | null,
+    tryPair: async (game, user, config, seed, time, size, ratingFirst) =>
+      (await one(sb.rpc('try_pair', { p_game: game, p_user: user, p_config: config, p_seed: seed, p_time: time, p_size: size, ...(ratingFirst ? { p_rating_first: true } : {}) }))) as string | null,
     unqueue: async (user) => {
       await one(sb.from('match_queue').delete().eq('user_id', user));
     },
