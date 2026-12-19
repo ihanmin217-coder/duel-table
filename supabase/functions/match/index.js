@@ -24,14 +24,144 @@ function mulberry32(seed) {
   };
 }
 
-// no-bot:./bot.js
-var no = () => {
-  throw new Error("서버에서는 봇을 쓰지 않습니다");
+// src/games/sudoku-duel/bot.ts
+var other = (s) => s === 0 ? 1 : 0;
+var pick = (a, rng) => a[Math.floor(rng() * a.length)];
+var put = (cells, m) => {
+  const c = cells.slice();
+  c[m.i] = { d: m.d, seat: 0, n: 0 };
+  return c;
 };
-var sudokuBot = no;
-var pokerBot = no;
-var numberTrickBot = no;
-var oetonggilBot = no;
+var wins = (cells, m) => completed(put(cells, m), m.i).length > 0;
+function easy(s, ms, rng) {
+  const w = ms.filter((m) => wins(s.cells, m));
+  return w.length && rng() < 0.6 ? w[0] : pick(ms, rng);
+}
+function normal(s, ms, rng) {
+  let best = ms[0];
+  let bestScore = -Infinity;
+  for (const m of ms) {
+    const cells = put(s.cells, m);
+    let score;
+    if (completed(cells, m.i).length) score = 1e4;
+    else {
+      const next = { ...s, cells, last: m.d, turn: other(s.turn), over: null };
+      const om = legalMoves(next);
+      if (!om.length) score = 9e3;
+      else if (om.some((o) => wins(cells, o))) score = -9e3;
+      else score = -om.length;
+    }
+    score += rng() * 4;
+    if (score > bestScore) {
+      bestScore = score;
+      best = m;
+    }
+  }
+  return best;
+}
+function hard(s, ms, rng, opt = {}) {
+  if (!destination(s)) return normal(s, ms, rng);
+  const hardLimit = opt.hardLimitMs ?? 1500;
+  const softLimit = opt.softLimitMs ?? 500;
+  const R = (i) => i / 9 | 0;
+  const C = (i) => i % 9;
+  const B = (i) => regionOf(i) - 1;
+  const d = new Int8Array(81);
+  const rM = new Int32Array(9), cM = new Int32Array(9), bM = new Int32Array(9);
+  const rC = new Int8Array(9), cC = new Int8Array(9), bC = new Int8Array(9);
+  s.cells.forEach((c, i) => {
+    if (!c) return;
+    d[i] = c.d;
+    const bit = 1 << c.d;
+    rM[R(i)] |= bit;
+    cM[C(i)] |= bit;
+    bM[B(i)] |= bit;
+    rC[R(i)]++;
+    cC[C(i)]++;
+    bC[B(i)]++;
+  });
+  const hist = [0, 1].map((p2) => s.log.filter((e) => e.seat === p2).map((e) => e.d));
+  const gen = (p2, k) => {
+    const h = hist[p2], n = h.length;
+    const ban = (n > 0 ? 1 << h[n - 1] : 0) | (n > 1 ? 1 << h[n - 2] : 0) | (n > 2 ? 1 << h[n - 3] : 0);
+    const out = [];
+    for (const i of REGION[k]) {
+      if (d[i]) continue;
+      const used = rM[R(i)] | cM[C(i)] | bM[B(i)] | ban;
+      for (let x = 1; x <= 9; x++) if (!(used >> x & 1)) out.push(i * 10 + x);
+    }
+    return out;
+  };
+  const undo = (p2, mv) => {
+    const i = mv / 10 | 0, x = mv % 10, bit = ~(1 << x);
+    d[i] = 0;
+    rM[R(i)] &= bit;
+    cM[C(i)] &= bit;
+    bM[B(i)] &= bit;
+    hist[p2].pop();
+    rC[R(i)]--;
+    cC[C(i)]--;
+    bC[B(i)]--;
+  };
+  const applyAll = (p2, mv) => {
+    const i = mv / 10 | 0, x = mv % 10, bit = 1 << x;
+    d[i] = x;
+    rM[R(i)] |= bit;
+    cM[C(i)] |= bit;
+    bM[B(i)] |= bit;
+    hist[p2].push(x);
+    const a = ++rC[R(i)] === 9, b = ++cC[C(i)] === 9, c = ++bC[B(i)] === 9;
+    return a || b || c;
+  };
+  const WIN = 1e6, t0 = Date.now();
+  let stop = false, nodes = 0;
+  const negamax = (p2, k, depth, a, b) => {
+    if ((++nodes & 1023) === 0 && Date.now() - t0 > hardLimit) stop = true;
+    if (stop) return 0;
+    const list = gen(p2, k);
+    if (!list.length) return -WIN - depth;
+    if (depth === 0) return list.length;
+    let best = -Infinity;
+    for (const mv of list) {
+      const v = applyAll(p2, mv) ? WIN + depth : -negamax(other(p2), mv % 10, depth - 1, -b, -a);
+      undo(p2, mv);
+      if (v > best) best = v;
+      if (best > a) a = best;
+      if (a >= b) break;
+    }
+    return best;
+  };
+  const p = s.turn;
+  const root = gen(p, destination(s));
+  for (let j = root.length - 1; j > 0; j--) {
+    const r = Math.floor(rng() * (j + 1));
+    [root[j], root[r]] = [root[r], root[j]];
+  }
+  let choice = root[0];
+  for (const depth of [3, 4, 5]) {
+    let bm = root[0], bv = -Infinity;
+    for (const mv of root) {
+      const v = applyAll(p, mv) ? WIN + depth : -negamax(other(p), mv % 10, depth - 1, -Infinity, -bv);
+      undo(p, mv);
+      if (stop) break;
+      if (v > bv) {
+        bv = v;
+        bm = mv;
+      }
+    }
+    if (stop) break;
+    choice = bm;
+    if (bv >= WIN || Date.now() - t0 > softLimit) break;
+  }
+  return { i: choice / 10 | 0, d: choice % 10 };
+}
+function sudokuBot(s, level, rng = Math.random, opt) {
+  const ms = legalMoves(s);
+  if (!ms.length) return null;
+  if (level === "easy") return easy(s, ms, rng);
+  if (level === "hard") return hard(s, ms, rng, opt);
+  return normal(s, ms, rng);
+}
 
 // src/games/sudoku-duel/engine.ts
 var range9 = [0, 1, 2, 3, 4, 5, 6, 7, 8];
@@ -40,7 +170,7 @@ var ALL_CELLS = Array.from({ length: 81 }, (_, i) => i);
 var REGION = [[], ...range9.map((k) => ALL_CELLS.filter((i) => regionOf(i) === k + 1))];
 var rowOf = (i) => range9.map((c) => Math.floor(i / 9) * 9 + c);
 var colOf = (i) => range9.map((r) => r * 9 + i % 9);
-var other = (s) => s === 0 ? 1 : 0;
+var other2 = (s) => s === 0 ? 1 : 0;
 var destination = (s) => s.last;
 function bannedDigits(s, seat) {
   return s.log.filter((e) => e.seat === seat).slice(-3).map((e) => e.d);
@@ -99,7 +229,7 @@ function play(s0, seat, m) {
     return { ok: true, state: s };
   }
   s.last = m.d;
-  s.turn = other(seat);
+  s.turn = other2(seat);
   if (legalMoves(s).length === 0) s.over = { winner: seat, reason: "choke", detail: { region: m.d } };
   return { ok: true, state: s };
 }
@@ -117,13 +247,94 @@ var sudokuDuel = {
   bot: (s, seat, level, rng) => seat === s.turn ? sudokuBot(s, level, rng) : null
 };
 
+// src/games/one-two-three-poker/bot.ts
+var pick2 = (a, rng) => a[Math.floor(rng() * a.length)];
+function opponentCombos(v, level) {
+  const me = v.seat;
+  const opp = me === 0 ? 1 : 0;
+  const said = v.declared[opp];
+  const shown = v.rounds.filter((r) => r.combos[opp]).map((r) => r.combos[opp]);
+  const shownKeys = new Set(shown.map(key));
+  const spent = [0, 1, 2].map((pos) => [0, 1, 2, 3].map((d) => shown.filter((c) => c[pos] === d).length));
+  const out = [];
+  for (let h = 0; h <= 3; h++)
+    for (let t = 0; t <= 3; t++)
+      for (let o = 0; o <= 3; o++) {
+        const c = [h, t, o];
+        if (h + t + o === 0 || shownKeys.has(key(c))) continue;
+        if (said && declare(c).join() !== said.join()) continue;
+        let w = 1;
+        if (level === "hard") {
+          for (let pos = 0; pos < 3; pos++) w *= Math.max(0, CARDS_PER_DIGIT - spent[pos][c[pos]]) / CARDS_PER_DIGIT;
+        }
+        if (w > 0) out.push({ c, w });
+      }
+  return out;
+}
+function winChance(v, mine, level) {
+  const opts = opponentCombos(v, level);
+  let total = 0, score = 0;
+  const my = valueOf(mine);
+  for (const { c, w } of opts) {
+    const x = valueOf(c);
+    total += w;
+    score += w * (my > x ? 1 : my === x ? 0.5 : 0);
+  }
+  return total ? score / total : 0.5;
+}
+function chooseCombo(v, moves, level, rng) {
+  if (level === "easy") return pick2(moves, rng);
+  const combos = moves.map((m) => m.combo).sort((a, b) => valueOf(a) - valueOf(b));
+  if (v.phase === "tiebreak") return { type: "submit", combo: combos[combos.length - 1] };
+  let q = 0.3 + 0.1 * v.base + (rng() - 0.5) * 0.3;
+  q = Math.min(0.98, Math.max(0, q));
+  const cand = combos.slice(Math.max(0, Math.floor(q * combos.length) - 3), Math.floor(q * combos.length) + 4);
+  if (level === "hard") {
+    const hidden = cand.filter((c) => declare(c).length === 2);
+    if (hidden.length) return { type: "submit", combo: pick2(hidden, rng) };
+  }
+  return { type: "submit", combo: pick2(cand.length ? cand : combos, rng) };
+}
+function chooseBet(v, moves, level, rng) {
+  const me = v.seat;
+  const opp = me === 0 ? 1 : 0;
+  const has = (t) => moves.some((m) => m.type === t);
+  const raises = moves.filter((m) => m.type === "raise");
+  const raiseTo = (to) => {
+    if (!raises.length) return null;
+    const max = raises[raises.length - 1].to;
+    return { type: "raise", to: Math.max(raises[0].to, Math.min(max, to, BET_CAP)) };
+  };
+  const facing = v.bets[opp] > v.bets[me];
+  if (level === "easy") {
+    if (facing) return rng() < 0.85 ? { type: "call" } : { type: "fold" };
+    return rng() < 0.2 && raises.length ? raiseTo(v.bets[me] + 1) : { type: "check" };
+  }
+  const p = winChance(v, v.myCombo, level);
+  const bluff = level === "hard" ? 0.12 : 0.08;
+  if (facing) {
+    const toCall = v.bets[opp] - v.bets[me];
+    const odds = toCall / (v.pot + toCall);
+    if (p > 0.8 && raises.length) return raiseTo(v.bets[opp] + 1 + Math.floor(p * 3));
+    if (p >= odds || rng() < bluff) return { type: "call" };
+    return has("fold") ? { type: "fold" } : { type: "call" };
+  }
+  if (p > 0.65 && raises.length) return raiseTo(v.bets[me] + 1 + Math.floor((p - 0.5) * 6));
+  if (p < 0.25 && raises.length && rng() < bluff) return raiseTo(v.bets[me] + 2);
+  return { type: "check" };
+}
+function pokerBot(v, moves, level, rng = Math.random) {
+  if (!moves.length || v.seat === null) return null;
+  return moves[0].type === "submit" ? chooseCombo(v, moves, level, rng) : chooseBet(v, moves, level, rng);
+}
+
 // src/games/one-two-three-poker/engine.ts
 var ROUNDS = 10;
 var BASE_BETS = [1, 1, 1, 1, 2, 2, 2, 3, 3, 5];
 var START_CHIPS = 30;
 var BET_CAP = 12;
 var CARDS_PER_DIGIT = 3;
-var other2 = (s) => s === 0 ? 1 : 0;
+var other3 = (s) => s === 0 ? 1 : 0;
 var key = (c) => c.join("");
 var valueOf = (c) => c[0] * 100 + c[1] * 10 + c[2];
 var declare = (c) => [1, 2, 3].filter((d) => c.includes(d));
@@ -196,7 +407,7 @@ function finishRound(s, how, winner, folder) {
   s.bets = [0, 0];
   s.pending = [];
   const broke = [0, 1].filter((p) => s.chips[p] === 0);
-  if (broke.length === 1) return finishGame(s, other2(broke[0]), "bankrupt");
+  if (broke.length === 1) return finishGame(s, other3(broke[0]), "bankrupt");
   if (s.round >= ROUNDS) {
     if (s.chips[0] !== s.chips[1]) return finishGame(s, s.chips[0] > s.chips[1] ? 0 : 1, "chips");
     return startTiebreak(s);
@@ -232,7 +443,7 @@ function finishGame(s, winner, reason, tiebreak = false) {
     return;
   }
   s.gameNo += 1;
-  startGame(s, other2(s.gameFirst));
+  startGame(s, other3(s.gameFirst));
 }
 function init2(config, rng = Math.random) {
   const first = config.first ?? (rng() < 0.5 ? 0 : 1);
@@ -259,18 +470,18 @@ function legalMoves2(s, seat) {
   if (s.phase !== "bet") {
     return availableCombos(s.hands[seat], s.usedCombos[seat]).map((combo) => ({ type: "submit", combo }));
   }
-  const me = s.bets[seat], opp = s.bets[other2(seat)];
+  const me = s.bets[seat], opp = s.bets[other3(seat)];
   const out = [];
   if (opp > me) out.push({ type: "call" }, { type: "fold" });
   else out.push({ type: "check" });
-  if (s.chips[other2(seat)] > 0) for (let to = Math.max(me, opp) + 1; to <= raiseCap(s, seat); to++) out.push({ type: "raise", to });
+  if (s.chips[other3(seat)] > 0) for (let to = Math.max(me, opp) + 1; to <= raiseCap(s, seat); to++) out.push({ type: "raise", to });
   return out;
 }
 function play2(s0, seat, m) {
   if (s0.over) return { ok: false, reason: "over" };
   if (!toAct(s0).includes(seat)) return { ok: false, reason: "turn" };
   const s = structuredClone(s0);
-  const opp = other2(seat);
+  const opp = other3(seat);
   if (s.phase === "submit" || s.phase === "tiebreak") {
     if (m.type !== "submit") return { ok: false, reason: "phase" };
     const c = m.combo;
@@ -292,7 +503,7 @@ function play2(s0, seat, m) {
     if (s.chips[0] === 0 || s.chips[1] === 0) {
       equalize(s);
       showdown(s);
-    } else s.pending = [s.roundFirst, other2(s.roundFirst)];
+    } else s.pending = [s.roundFirst, other3(s.roundFirst)];
     return { ok: true, state: s };
   }
   const me = s.bets[seat], them = s.bets[opp];
@@ -530,10 +741,170 @@ function straight(cells) {
   return s.every((x, i) => !i || x - s[i - 1] === d && adjacent(x, s[i - 1]));
 }
 
+// src/games/oetonggil/bot.ts
+var LV = {
+  easy: { slip: 0.12, spot: 0.6, see: 0.75, K: 1 },
+  normal: { slip: 0.03, spot: 0.9, see: 0.97, K: 16 },
+  hard: { slip: 0, spot: 1, see: 1, K: 24, lim: 60, budget: 1500 }
+};
+var remaining = (r, tiles) => r.cells.filter((i) => !tiles[i]);
+function finish(S) {
+  for (const r of S.list) {
+    const c = remaining(r, S.tiles);
+    if (c.length && c.length <= 3 && straight(c)) return c.map((i) => [i, r.p[i]]);
+  }
+  return null;
+}
+function apply(S, m) {
+  const tiles = S.tiles.slice();
+  m.cells.forEach(([i, p]) => tiles[i] = p);
+  const nums = S.nums.slice();
+  const tokens = S.tokens.slice();
+  if (m.num) {
+    nums[m.num.s] = m.num.v;
+    tokens[S.turn]--;
+  }
+  return { card: S.card, tiles, nums, tokens, turn: 1 - S.turn, list: possibleRoutes(S.card, tiles, nums, S.list) };
+}
+function subsets(cells) {
+  const out = [];
+  const n = cells.length;
+  for (let a = 0; a < n; a++) {
+    out.push([cells[a]]);
+    for (let b = a + 1; b < n; b++) {
+      if (adjacent(cells[a], cells[b])) out.push([cells[a], cells[b]]);
+      for (let c = b + 1; c < n; c++) if (straight([cells[a], cells[b], cells[c]])) out.push([cells[a], cells[b], cells[c]]);
+    }
+  }
+  return out;
+}
+function safeMoves(S) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const r of S.list) {
+    for (const c of subsets(remaining(r, S.tiles))) {
+      const cells = c.map((i) => [i, r.p[i]]);
+      const k = cells.join(";");
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ t: "tile", cells });
+      if (S.tokens[S.turn] < 1) continue;
+      const t = S.tiles.slice();
+      cells.forEach(([i, p]) => t[i] = p);
+      const L = possibleRoutes(S.card, t, S.nums, S.list);
+      if (L.length < 2) continue;
+      for (let s = 0; s < SLOTS; s++) {
+        if (S.nums[s]) continue;
+        const vs = new Set(L.map((x) => x.cnt[s]));
+        if (vs.size > 1) {
+          for (const v of vs) if (v >= 1 && v <= 6) out.push({ t: "tile", cells, num: { s, v } });
+        }
+      }
+    }
+  }
+  return out;
+}
+function solver(budget0) {
+  let budget = budget0;
+  const memo = /* @__PURE__ */ new Map();
+  const solve = (S) => {
+    const key2 = `${S.tiles.join("")}|${S.nums.join("")}|${S.tokens[S.turn]}${S.tokens[1 - S.turn]}`;
+    const m = memo.get(key2);
+    if (m !== void 0) return m;
+    if (finish(S)) {
+      memo.set(key2, true);
+      return true;
+    }
+    if (--budget < 0) return null;
+    const mv = safeMoves(S).map((x) => [x, apply(S, x)]);
+    budget -= mv.length >> 3;
+    mv.sort((a, b) => a[1].list.length - b[1].list.length);
+    let unk = false;
+    for (const [, T] of mv) {
+      const r = solve(T);
+      if (r === false) {
+        memo.set(key2, true);
+        return true;
+      }
+      if (r === null) {
+        unk = true;
+        if (budget < 0) return null;
+      }
+    }
+    if (unk) return null;
+    memo.set(key2, false);
+    return false;
+  };
+  return { solve, left: () => budget };
+}
+function wild(S, rng) {
+  const e = [];
+  for (let i = 0; i < CELLS; i++) if (!S.tiles[i]) e.push(i);
+  if (!e.length) return { t: "call" };
+  const c = [e[Math.floor(rng() * e.length)]];
+  const want = 1 + Math.floor(rng() * 3);
+  for (const x of e) if (c.length < want && !c.includes(x) && c.some((y) => adjacent(x, y)) && straight([...c, x]) && rng() < 0.5) c.push(x);
+  return { t: "tile", cells: c.map((i) => [i, 1 + Math.floor(rng() * 6)]) };
+}
+function sample(S, rng) {
+  const r = S.list[Math.floor(rng() * S.list.length)];
+  const rem = remaining(r, S.tiles);
+  const want = 1 + Math.floor(rng() * 3);
+  const c = [rem[Math.floor(rng() * rem.length)]];
+  while (c.length < want) {
+    const q = rem.filter((x) => !c.includes(x) && c.some((y) => adjacent(x, y)) && straight([...c, x]));
+    if (!q.length) break;
+    c.push(q[Math.floor(rng() * q.length)]);
+  }
+  const mv = { t: "tile", cells: c.map((i) => [i, r.p[i]]) };
+  if (rng() < 0.28 && S.tokens[S.turn] > 0) {
+    const s = Math.floor(rng() * SLOTS);
+    const v = r.cnt[s];
+    if (!S.nums[s] && v >= 1 && v <= 6) mv.num = { s, v };
+  }
+  return mv;
+}
+function oetonggilBot(s, level, rng) {
+  const L = LV[level];
+  if (s.phase === "draft") {
+    const pool = s.cut === null ? s.offer : s.offer.filter((c) => c !== s.cut);
+    const card = pool[Math.floor(rng() * pool.length)];
+    return s.cut === null ? { t: "cut", card } : { t: "pick", card };
+  }
+  const S = { card: s.card, tiles: s.tiles.slice(), nums: s.nums.slice(), tokens: s.tokens.slice(), turn: s.turn, list: possibleRoutes(s.card, s.tiles, s.nums) };
+  if (s.phase === "proof") {
+    const r = S.list[0];
+    return r ? { t: "prove", cells: remaining(r, S.tiles).map((i) => [i, r.p[i]]) } : { t: "concede" };
+  }
+  if (!S.list.length) return rng() < L.spot || S.tiles.every((x) => x) ? { t: "call" } : wild(S, rng);
+  const f = finish(S);
+  if (f && rng() < L.see) return { t: "tile", cells: f };
+  if (rng() < L.slip) return wild(S, rng);
+  if (L.lim && S.list.length <= L.lim) {
+    const { solve, left } = solver(L.budget);
+    const mv = safeMoves(S).map((x) => [x, apply(S, x)]).sort((a, b) => a[1].list.length - b[1].list.length);
+    const open = [];
+    for (const [x, T] of mv) {
+      const r = solve(T);
+      if (r === false) return x;
+      if (r === null) open.push(x);
+      if (left() < 0) break;
+    }
+    if (open.length) return open[Math.floor(rng() * open.length)];
+  }
+  let first = null;
+  for (let k = 0; k < L.K; k++) {
+    const x = sample(S, rng);
+    first ??= x;
+    if (L.K === 1 || !finish(apply(S, x))) return x;
+  }
+  return first;
+}
+
 // src/games/oetonggil/engine.ts
 var TOKENS = 3;
 var PROOF_MS = 18e4;
-var other3 = (s) => s === 0 ? 1 : 0;
+var other4 = (s) => s === 0 ? 1 : 0;
 var isInt = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi;
 function setUp(s, card) {
   const K = CARDS[card];
@@ -628,7 +999,7 @@ function play3(s0, seat, m) {
   switch (m.t) {
     case "cut":
       s.cut = m.card;
-      s.turn = other3(seat);
+      s.turn = other4(seat);
       break;
     case "pick":
       setUp(s, m.card);
@@ -645,13 +1016,13 @@ function play3(s0, seat, m) {
         s.nums[m.num.s] = m.num.v;
         s.tokens[seat]--;
       }
-      s.turn = other3(seat);
+      s.turn = other4(seat);
       break;
     }
     case "call":
       s.phase = "proof";
       s.caller = seat;
-      s.turn = other3(seat);
+      s.turn = other4(seat);
       break;
     case "prove": {
       const t = s.tiles.slice();
@@ -672,7 +1043,7 @@ function play3(s0, seat, m) {
 }
 function blockedResult(s, reason = "blocked") {
   const r = possibleRoutes(s.card, s.tiles, s.nums)[0];
-  return { winner: s.caller ?? other3(s.turn), reason, detail: { possible: r ? Array.from(r.p) : null } };
+  return { winner: s.caller ?? other4(s.turn), reason, detail: { possible: r ? Array.from(r.p) : null } };
 }
 function legalMoves3(s, seat = s.turn) {
   if (s.over || seat !== s.turn) return [];
@@ -696,6 +1067,61 @@ var oetonggil = {
   bot: (s, seat, level, rng) => seat === s.turn && !s.over ? oetonggilBot(s, level, rng) : null
 };
 
+// src/games/number-trick/bot.ts
+var SAMPLES = { easy: 0, normal: 6, hard: 40 };
+function shuffle(a, rng) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function playout(P, hands, lead, table, pts, mult, rng) {
+  for (; ; ) {
+    while (table.length < P) {
+      const h = hands[(lead + table.length) % P];
+      const o = followable(h, table[0]);
+      const c = o[Math.floor(rng() * o.length)];
+      h.splice(h.indexOf(c), 1);
+      table.push(c);
+    }
+    const j = judge(table);
+    j.points.forEach((x, i) => pts[(lead + i) % P] += x * mult);
+    lead = (lead + j.winner) % P;
+    table = [];
+    if (!hands[lead].length) return;
+  }
+}
+function rateCards(v, n, rng) {
+  const me = v.seat;
+  const P = v.players;
+  const mine = v.myHand;
+  const opts = followable(mine, v.table[0]);
+  const unknown = deckFor(P).filter((c) => !v.seen.includes(c) && !mine.includes(c));
+  const mult = v.round === ROUNDS2 ? 2 : 1;
+  const val = opts.map(() => 0);
+  for (let s = 0; s < n; s++) {
+    shuffle(unknown, rng);
+    let x = 0;
+    const others = v.handCounts.map((k, p) => p === me ? [] : unknown.slice(x, x += k));
+    opts.forEach((c, i) => {
+      const hands = others.map((h, p) => p === me ? mine.filter((y) => y !== c) : h.slice());
+      const pts = Array(P).fill(0);
+      playout(P, hands, v.lead, [...v.table, c], pts, mult, rng);
+      const rest = pts.reduce((a, y) => a + y, 0) - pts[me];
+      val[i] += pts[me] - rest / (P - 1);
+    });
+  }
+  return opts.map((card, i) => ({ card, value: n ? val[i] / n : 0 })).sort((a, b) => b.value - a.value);
+}
+function numberTrickBot(v, level, rng) {
+  if (!v.myHand || v.seat === null) return null;
+  const opts = followable(v.myHand, v.table[0]);
+  if (!opts.length) return null;
+  if (opts.length === 1 || level === "easy") return { card: opts[Math.floor(rng() * opts.length)] };
+  return { card: rateCards(v, SAMPLES[level], rng)[0].card };
+}
+
 // src/games/number-trick/engine.ts
 var ROUNDS2 = 3;
 var HAND_SIZE = 8;
@@ -708,7 +1134,7 @@ function deckFor(players) {
   for (let a = 0; a <= m; a++) for (let b = 0; b <= m; b++) d.push(a * 10 + b);
   return d;
 }
-function shuffle(a, rng) {
+function shuffle2(a, rng) {
   for (let i = a.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [a[i], a[j]] = [a[j], a[i]];
@@ -776,7 +1202,7 @@ function init4(config, rng = Math.random) {
     scores: Array(P).fill(0),
     roundScores: [],
     log: [],
-    decks: Array.from({ length: ROUNDS2 }, () => shuffle(deckFor(P), rng)),
+    decks: Array.from({ length: ROUNDS2 }, () => shuffle2(deckFor(P), rng)),
     over: null
   };
   deal(s);
