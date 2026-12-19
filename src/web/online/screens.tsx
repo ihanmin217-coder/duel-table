@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { rankedTime, TIME_PRESETS, type MatchView, type TimeControl } from '../../server/service.js';
+import { BOT_LABEL, BOT_OFFER_MS, DISCONNECT_MS, PLACEMENT_GAMES, PLACEMENT_BOTS, rankedTime, TIME_PRESETS, type MatchView, type TimeControl } from '../../server/service.js';
 import { GAMES, type GameEntry } from '../registry.js';
 import { api, ApiError, nicknameAvailable, supabase, type Profile } from './client.js';
 import { useOnlineMatch } from './useOnlineMatch.js';
 import { ReplayViewer } from '../Replay.js';
+import { MemoLayer } from '../Memo.js';
 import type { Seat } from '../../core/game.js';
 import { disablePush, enablePush, pushEnabled, pushSupported } from './notify.js';
 
@@ -377,8 +378,11 @@ export function OnlineRoom({ id, onHome, onLobby, userId }: { id: string; onHome
         )}
         <small className="tc">{timeLabel(mv.timeControl, mv.game)}</small>
         <OppVacation mv={mv} />
-        {many && (mv.result?.reason === 'resign' || mv.result?.reason === 'timeout') && loser !== undefined && (
-          <span className="status">{loser === mv.seat ? (mv.result.reason === 'resign' ? '기권했습니다' : '시간이 다 되어 꼴찌가 되었습니다') : `${mv.names[loser]} 님이 ${mv.result.reason === 'resign' ? '기권해' : '시간을 넘겨'} 대국이 끝났습니다`}</span>
+        {many && (mv.result?.reason === 'resign' || mv.result?.reason === 'timeout' || mv.result?.reason === 'disconnect') && loser !== undefined && (
+          <span className="status">{loser === mv.seat ? (mv.result.reason === 'resign' ? '기권했습니다' : mv.result.reason === 'disconnect' ? '연결이 끊겨 꼴찌가 되었습니다' : '시간이 다 되어 꼴찌가 되었습니다') : `${mv.names[loser]} 님이 ${mv.result.reason === 'resign' ? '기권해' : mv.result.reason === 'disconnect' ? '연결이 끊겨' : '시간을 넘겨'} 대국이 끝났습니다`}</span>
+        )}
+        {!many && mv.result?.reason === 'disconnect' && (
+          <span className="status">{mv.result.winner === mv.seat ? `${mv.names[opp]} 님의 연결이 끊겨 내가 이겼습니다` : '연결이 끊겨 패배했습니다'}</span>
         )}
         {!many && mv.result?.reason === 'resign' && (
           <span className="status">{mv.result.winner === mv.seat ? `${mv.names[opp]} 님이 기권해 내가 이겼습니다` : '기권했습니다'}</span>
@@ -397,10 +401,31 @@ export function OnlineRoom({ id, onHome, onLobby, userId }: { id: string; onHome
         ))}
       </div>
       {mv.status === 'playing' && <Clocks mv={mv} onExpire={refresh} />}
+      {mv.status === 'playing' && mv.ranked && <AwayNote mv={mv} />}
       {userId && <PushHint mv={mv} userId={userId} />}
       {error && <p className="msg">{error}</p>}
-      <game.Component m={match} />
+      <MemoLayer storageKey={`match:${mv.id}`}>
+        <game.Component m={match} />
+      </MemoLayer>
     </>
+  );
+}
+
+/** 랭크전: 연결이 끊긴 사람이 있으면 남은 시간을 알려 주고, 내 쪽에는 화면을 떠나지 말라고 알립니다 */
+function AwayNote({ mv }: { mv: MatchView }) {
+  const [now, setNow] = useState(Date.now());
+  const got = useRef(Date.now());
+  useEffect(() => { got.current = Date.now(); }, [mv]);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const gone = (mv.away ?? []).flatMap((ms, p) => (ms !== null && p !== mv.seat ? [{ p, left: DISCONNECT_MS - ms - (now - got.current) }] : []));
+  if (!gone.length) return <p className="away-note quiet">랭크전 중 화면을 떠나 {DISCONNECT_MS / 1000}초가 지나면 연결 끊김 패배가 됩니다.</p>;
+  return (
+    <p className="away-note" role="status">
+      {gone.map(({ p, left }) => `${mv.names[p] ?? '상대'} 님의 연결이 끊겼습니다. ${Math.max(0, Math.ceil(left / 1000))}초 안에 돌아오지 않으면 패배합니다.`).join(' ')}
+    </p>
   );
 }
 
@@ -456,9 +481,9 @@ export function MyMatches({ profile, onOpen }: { profile: Profile; onOpen: (id: 
 interface OpenRoom { id: string; code: string; host: string; config: Record<string, unknown>; time_control: TimeControl; seats: number; filled: number; created_at: string }
 
 /** 내가 앉은 대국을 고르는 조건 (좌석 네 개 중 하나) */
-type SeatRow = { seats?: number; seat0: string | null; seat1: string | null; seat2?: string | null; seat3?: string | null };
-const mineFilter = (id: string) => `seat0.eq.${id},seat1.eq.${id},seat2.eq.${id},seat3.eq.${id}`;
-const mySeat = (r: SeatRow, id: string) => [r.seat0, r.seat1, r.seat2, r.seat3].indexOf(id);
+export type SeatRow = { seats?: number; seat0: string | null; seat1: string | null; seat2?: string | null; seat3?: string | null };
+export const mineFilter = (id: string) => `seat0.eq.${id},seat1.eq.${id},seat2.eq.${id},seat3.eq.${id}`;
+export const mySeat = (r: SeatRow, id: string) => [r.seat0, r.seat1, r.seat2, r.seat3].indexOf(id);
 
 const ago = (t: string) => {
   const m = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000));
@@ -537,12 +562,27 @@ export function OpenRooms({ game, loggedIn, onLogin, onJoined }: { game: GameEnt
 }
 
 interface MyRating { rating: number; games: number; wins: number; losses: number; draws: number }
-interface BoardRow extends MyRating { nickname: string }
+interface BoardRow extends MyRating { nickname: string; game_count?: number }
+
+/** 시즌 이름 '2027-1' → '2027년 1시즌 (1~3월)' */
+export function seasonLabel(id: string): string {
+  const [y, q] = id.split('-').map(Number);
+  return `${y}년 ${q}시즌 (${q * 3 - 2}~${q * 3}월)`;
+}
+/** 지금 시즌 (한국 시간 분기) */
+export function currentSeason(now = Date.now()): string {
+  const d = new Date(now + 9 * 3_600_000);
+  return `${d.getUTCFullYear()}-${Math.floor(d.getUTCMonth() / 3) + 1}`;
+}
 
 /** 로비: 랜덤 매칭(랭크전)과 순위표 */
 export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEntry; profile: Profile | null; onLogin: () => void; onJoined: (id: string) => void }) {
   const [mine, setMine] = useState<MyRating | null>(null);
   const [board, setBoard] = useState<BoardRow[] | null>(null);
+  const [tab, setTab] = useState<'game' | 'all' | 'past'>('game');
+  const [past, setPast] = useState<string[]>([]);
+  const [pastPick, setPastPick] = useState('');
+  const [botBusy, setBotBusy] = useState(false);
   const [since, setSince] = useState<number | null>(null); // 매칭을 찾기 시작한 시각
   const [now, setNow] = useState(Date.now());
   const [msg, setMsg] = useState('');
@@ -556,16 +596,35 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
     if (!profile) return;
     let live = true;
     (async () => {
-      const [r, b] = await Promise.all([
-        supabase.from('ratings').select('rating, games, wins, losses, draws').eq('user_id', profile.id).eq('game', game.id).maybeSingle(),
-        supabase.rpc('leaderboard', { game_id: game.id }),
-      ]);
+      const r = await supabase.from('ratings').select('rating, season_games, wins, losses, draws, season').eq('user_id', profile.id).eq('game', game.id).maybeSingle();
       if (!live) return;
-      setMine((r.data as MyRating | null) ?? { rating: 1500, games: 0, wins: 0, losses: 0, draws: 0 });
-      if (!b.error) setBoard(b.data as BoardRow[]);
+      const d = r.data as (Omit<MyRating, 'games'> & { season_games: number; season: string }) | null;
+      // 시즌이 바뀌고 아직 넘기기 전이면 새 시즌 기준(절반 되돌린 점수, 배치 0판)으로 보여 줍니다
+      setMine(!d ? { rating: 1500, games: 0, wins: 0, losses: 0, draws: 0 }
+        : d.season !== currentSeason() ? { rating: Math.round((d.rating + 1500) / 2), games: 0, wins: 0, losses: 0, draws: 0 }
+        : { rating: d.rating, games: d.season_games, wins: d.wins, losses: d.losses, draws: d.draws });
     })();
+    supabase.rpc('past_seasons', { game_id: game.id }).then(({ data }) => {
+      if (!live) return;
+      const l = ((data as { season: string }[] | null) ?? []).map((x) => x.season);
+      setPast(l);
+      setPastPick((p) => p || l[0] || '');
+    });
     return () => { live = false; };
   }, [game.id, profile]);
+
+  // 순위표: 이 게임 / 전체 통합 / 지난 시즌
+  useEffect(() => {
+    if (!profile) return;
+    let live = true;
+    setBoard(null);
+    const q = tab === 'game' ? supabase.rpc('leaderboard', { game_id: game.id })
+      : tab === 'all' ? supabase.rpc('leaderboard_all')
+      : pastPick ? supabase.rpc('season_board', { game_id: game.id, season_id: pastPick }) : null;
+    if (!q) { setBoard([]); return; }
+    q.then(({ data, error }) => { if (live && !error) setBoard(data as BoardRow[]); });
+    return () => { live = false; };
+  }, [game.id, profile, tab, pastPick]);
 
   // 찾는 동안 3초마다 서버에 물어봅니다. 서버는 이것으로 내가 아직 기다리는 중임을 압니다.
   useEffect(() => {
@@ -611,6 +670,21 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
   const cancel = () => {
     setSince(null);
   };
+  /** 사람을 오래 기다렸을 때: 내 레이팅 구간의 AI와 바로 랭크전 */
+  const playBot = async () => {
+    setBotBusy(true);
+    try {
+      const r = await api<{ matched: string | null }>({ action: 'queue', game: game.id, options: opts, bot: true });
+      setSince(null);
+      if (r.matched) joined.current(r.matched);
+    } catch (e) {
+      setMsg(e instanceof ApiError ? e.message : 'AI 대국을 만들지 못했습니다.');
+    } finally {
+      setBotBusy(false);
+    }
+  };
+  const placing = mine !== null && mine.games < PLACEMENT_GAMES;
+  const tierOf = (r: number) => BOT_LABEL[r < 1400 ? 'easy' : r < 1600 ? 'normal' : 'hard'];
 
   const secs = since === null ? 0 : Math.max(0, Math.floor((now - since) / 1000));
   const record = (r: MyRating) => `${r.wins}승 ${r.losses}패${r.draws ? ` ${r.draws}무` : ''}`;
@@ -619,7 +693,8 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
     <section className="ranked">
       <div className="queue-box">
         <h2>랜덤 매칭</h2>
-        <p className="sub">{rankedOpts.length ? '같은 인원을 기다리는 사람이 모이면 바로 대국합니다.' : '같은 게임을 기다리는 사람과 바로 대국합니다.'} 결과는 레이팅에 반영됩니다. 선은 {game.id === 'one-two-three-poker' ? '레이팅이 높은 사람(같으면 무작위)' : '무작위'}{game.options.length > rankedOpts.length ? ', 설정은 기본값' : ''}이고 시간은 {timeLabel(TIME_PRESETS[rankedTime(game.id)], game.id)}입니다.</p>
+        <p className="season">{seasonLabel(currentSeason())}</p>
+        <p className="sub">{rankedOpts.length ? '비슷한 레이팅의 사람이 모이면 바로 대국합니다.' : '비슷한 레이팅의 사람과 바로 대국합니다.'} 직전 상대와는 바로 다시 붙지 않습니다. 선은 {game.id === 'one-two-three-poker' ? '레이팅이 높은 사람(같으면 무작위)' : '무작위'}{game.options.length > rankedOpts.length ? ', 설정은 기본값' : ''}이고 시간은 {timeLabel(TIME_PRESETS[rankedTime(game.id)], game.id)}입니다. 대국 중 화면을 떠나 {DISCONNECT_MS / 1000}초가 지나면 집니다.</p>
         {rankedOpts.map((o) => (
           <div key={o.key} className="opt" role="radiogroup" aria-label={o.label}>
             {o.choices.map((c) => (
@@ -633,11 +708,16 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
         {profile && mine && (
           <p className="my-rating">
             내 레이팅 <strong>{mine.rating}</strong>
-            <small>{mine.games ? record(mine) : '아직 랭크전 기록이 없습니다'}</small>
+            <small>{mine.games ? record(mine) : '이번 시즌 기록이 없습니다'}</small>
+          </p>
+        )}
+        {profile && placing && (
+          <p className="placement">
+            배치 경기 {mine!.games} / {PLACEMENT_GAMES} · 다음 상대 AI({BOT_LABEL[PLACEMENT_BOTS[mine!.games]]}). 배치 중에는 점수가 크게 움직이고, {PLACEMENT_GAMES}판을 마치면 순위표에 오릅니다.
           </p>
         )}
         {since === null ? (
-          <button className="pri big" onClick={startQueue}>{profile ? '매칭 시작' : '로그인하고 매칭하기'}</button>
+          <button className="pri big" onClick={startQueue}>{!profile ? '로그인하고 매칭하기' : placing ? '배치 경기 시작' : '매칭 시작'}</button>
         ) : (
           <div className="searching">
             <span className="dot" aria-hidden="true" />
@@ -645,16 +725,33 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
             <button onClick={cancel}>취소</button>
           </div>
         )}
+        {since !== null && mine && now - since >= BOT_OFFER_MS && (
+          <div className="bot-offer">
+            <span>사람이 없나요? 내 레이팅 구간의 AI({tierOf(mine.rating)})와 바로 랭크전을 둘 수 있습니다.</span>
+            <button disabled={botBusy} onClick={playBot}>AI와 대국</button>
+          </div>
+        )}
         {msg && <p className="msg">{msg}</p>}
       </div>
       <div className="ladder">
         <h2>순위표</h2>
+        <div className="ladder-tabs" role="tablist">
+          <button role="tab" aria-selected={tab === 'game'} className={tab === 'game' ? 'on' : ''} onClick={() => setTab('game')}>{game.name}</button>
+          <button role="tab" aria-selected={tab === 'all'} className={tab === 'all' ? 'on' : ''} onClick={() => setTab('all')}>전체 통합</button>
+          {past.length > 0 && <button role="tab" aria-selected={tab === 'past'} className={tab === 'past' ? 'on' : ''} onClick={() => setTab('past')}>지난 시즌</button>}
+        </div>
+        {tab === 'past' && past.length > 1 && (
+          <select className="season-pick" value={pastPick} onChange={(e) => setPastPick(e.target.value)} aria-label="시즌">
+            {past.map((x) => <option key={x} value={x}>{seasonLabel(x)}</option>)}
+          </select>
+        )}
+        <p className="ladder-note">{tab === 'all' ? '이번 시즌 배치를 마친 게임들의 레이팅을 판 수로 가중 평균합니다.' : tab === 'past' ? `${pastPick ? seasonLabel(pastPick) : ''} 최종 순위` : '이번 시즌, 배치를 마친 사람만'}</p>
         {!profile ? (
           <p className="sub">로그인하면 순위를 볼 수 있습니다.</p>
         ) : board === null ? (
           <p className="sub">불러오는 중입니다…</p>
         ) : board.length === 0 ? (
-          <p className="sub">아직 랭크전 기록이 없습니다. 첫 번째 주인공이 되어 보세요.</p>
+          <p className="sub">{tab === 'past' ? '이 시즌 기록이 없습니다.' : '아직 배치를 마친 사람이 없습니다. 첫 번째 주인공이 되어 보세요.'}</p>
         ) : (
           <ol>
             {board.slice(0, 10).map((r, i) => (
@@ -662,7 +759,7 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
                 <span className="rank">{i + 1}</span>
                 <span className="who">{r.nickname}</span>
                 <span className="pts">{r.rating}</span>
-                <small>{record(r)}</small>
+                <small>{record(r)}{r.game_count ? ` · ${r.game_count}개 게임` : ''}</small>
               </li>
             ))}
           </ol>
@@ -876,7 +973,7 @@ function PushHint({ mv, userId }: { mv: MatchView; userId: string }) {
 }
 
 /** 홈: 최근에 끝난 내 온라인 대국 (다시보기) */
-export function RecentMatches({ profile, onOpen }: { profile: Profile; onOpen: (id: string) => void }) {
+export function RecentMatches({ profile, onOpen, onAll }: { profile: Profile; onOpen: (id: string) => void; onAll?: () => void }) {
   type Row = SeatRow & { id: string; game: string; result: { winner: number | null; reason: string; places?: number[] } | null; ranked: boolean; updated_at: string };
   const [rows, setRows] = useState<Row[] | null>(null);
   const [open, setOpen] = useState(false);
@@ -912,7 +1009,10 @@ export function RecentMatches({ profile, onOpen }: { profile: Profile; onOpen: (
           </li>
         ))}
       </ul>
-      {rows.length > 3 && <button className="more" onClick={() => setOpen(!open)}>{open ? '접기' : `${rows.length - 3}개 더 보기`}</button>}
+      <div className="more-row">
+        {rows.length > 3 && <button className="more" onClick={() => setOpen(!open)}>{open ? '접기' : `${rows.length - 3}개 더 보기`}</button>}
+        {onAll && <button className="more" onClick={onAll}>대국 보기에서 모두 보기 ›</button>}
+      </div>
     </section>
   );
 }

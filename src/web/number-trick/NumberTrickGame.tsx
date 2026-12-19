@@ -181,7 +181,7 @@ function Final({ v, name, onRematch }: { v: TrickView; name: (s: Seat) => string
   const o = v.over!;
   const places = o.places ?? [];
   const firsts = places.map((x, p) => (x === 1 ? p : -1)).filter((p) => p >= 0);
-  const why = o.reason === 'resign' ? ' (기권)' : o.reason === 'timeout' ? ' (시간 초과)' : '';
+  const why = o.reason === 'resign' ? ' (기권)' : o.reason === 'timeout' ? ' (시간 초과)' : o.reason === 'disconnect' ? ' (연결 끊김)' : '';
   return (
     <div className="banner">
       <p className="status">{firsts.length > 1 ? `공동 승리: ${firsts.map(name).join(', ')}` : `${name(firsts[0] ?? 0)} 승리`}{why}</p>
