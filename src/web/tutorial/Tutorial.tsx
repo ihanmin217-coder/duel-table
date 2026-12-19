@@ -8,9 +8,16 @@ import type { SudokuState } from '../../games/sudoku-duel/engine.js';
 import type { Match } from '../match.js';
 import type { GameEntry } from '../registry.js';
 import { chokeWin, lineWin } from './sudokuPuzzles.js';
+import { pokerComeback, pokerTutor, trickComeback } from './endgames.js';
+
+/** 튜토리얼 전용 상대: 정해 둔 방식으로 둡니다 */
+type TutorBot = (state: never, seat: Seat) => unknown;
+type Opponent = BotLevel | TutorBot | null;
+
+const winner = (s: unknown) => (s as { over: { winner: number | null } | null }).over?.winner;
 
 /** 튜토리얼용 판: 정해 둔 상태에서 시작하고, 상대는 쉬운 봇이 둡니다 */
-function useSandbox(game: GameEntry, make: () => unknown, bot: BotLevel | null, key: string) {
+function useSandbox(game: GameEntry, make: () => unknown, bot: Opponent, key: string) {
   const def = game.def;
   const [cur, setCur] = useState(() => ({ key, state: make() as unknown, moves: 0 }));
   // 판이 바뀌면 그 자리에서 새 판으로 갈아 끼웁니다(이전 판 상태로 그리지 않게)
@@ -35,9 +42,9 @@ function useSandbox(game: GameEntry, make: () => unknown, bot: BotLevel | null, 
   const botSeat = bot ? toAct.find((p) => p !== 0) : undefined;
   const botTurn = botSeat !== undefined;
   useEffect(() => {
-    if (botSeat === undefined || !def.bot) return;
+    if (botSeat === undefined || (typeof bot !== 'function' && !def.bot)) return;
     const t = setTimeout(() => {
-      const mv = def.bot!(ref.current, botSeat, bot!, rng);
+      const mv = typeof bot === 'function' ? bot(ref.current as never, botSeat) : def.bot!(ref.current, botSeat, bot!, rng);
       if (mv) act(botSeat, mv);
     }, 600);
     return () => clearTimeout(t);
@@ -60,7 +67,7 @@ interface Step {
   text: string;
   svg?: string;
   /** 직접 두는 단계: 어떤 판에서 시작하고 언제 통과하는지 */
-  play?: { board: string; make: () => unknown; bot: BotLevel | null; done: (state: unknown, myMoves: number) => boolean; fail?: (state: unknown) => boolean; goal: string };
+  play?: { board: string; make: () => unknown; bot: Opponent; done: (state: unknown, myMoves: number) => boolean; fail?: (state: unknown) => boolean; goal: string };
 }
 
 const sudokuOver = (s: unknown) => (s as SudokuState).over;
@@ -76,7 +83,7 @@ function sudokuSteps(game: GameEntry): Step[] {
     { title: card(4).title, text: `${card(4).text} 오른쪽 '나' 칸에 지금 못 쓰는 숫자가 보입니다. 두 수 더 두면서 확인해 보세요.`, play: { board: 'free', make: empty, bot: 'easy', goal: '두 수 더 두기', done: (_s, n) => n >= 4 } },
     { title: `연습 문제: ${card(5).title}`, text: `${card(5).text} 상대가 2를 적어서 이번에는 2번 구역에 두어야 합니다. 맨 윗줄을 완성해서 이겨 보세요.`, play: { board: 'line', make: lineWin, bot: null, goal: '줄을 완성해서 이기기', done: (s) => (sudokuOver(s) as { winner: number } | null)?.winner === 0, fail: (s) => !sudokuOver(s) && (s as SudokuState).turn === 1 } },
     { title: `연습 문제: ${card(6).title}`, text: `${card(6).text} 지금은 7번 구역에 두어야 합니다. 6번 구역을 잘 보고, 상대를 그 구역으로 보내 질식시켜 보세요.`, play: { board: 'choke', make: chokeWin, bot: null, goal: '상대를 질식시켜 이기기', done: (s) => (sudokuOver(s) as { winner: number; reason: string } | null)?.reason === 'choke' && (sudokuOver(s) as { winner: number }).winner === 0, fail: (s) => !sudokuOver(s) && (s as SudokuState).turn === 1 } },
-    { title: card(7).title, svg: card(7).svg, text: `${card(7).text} 이제 봇과 한 판 두어 보거나, 로비에서 다른 사람과 대국해 보세요.` },
+    { title: '승리했습니다!', svg: card(7).svg, text: `줄 완성과 질식, 두 가지 방법으로 모두 이겼습니다. ${card(7).title}: ${card(7).text} 이제 봇과 한 판 두어 보거나, 로비에서 다른 사람과 대국해 보세요.` },
   ];
 }
 
@@ -84,11 +91,18 @@ function pokerSteps(game: GameEntry): Step[] {
   const sm = game.rules.summary;
   const make = () => game.def.init(game.makeConfig(0, { bestOf: '1' }), mulberry32(Date.now() & 0xffff));
   const rounds = (s: unknown) => (s as { rounds: unknown[] }).rounds?.length ?? 0;
+  const tutor = pokerTutor as TutorBot;
   return [
     { title: '준비', text: sm[0] },
-    { title: '카드 내기', text: `${sm[1]} ${sm[2]} 판에서 자리마다 카드를 한 장씩 골라 '뒷면으로 내기'를 눌러 보세요. 베팅 차례가 오면 체크나 콜을 눌러도 됩니다.`, play: { board: 'poker', make, bot: 'easy', goal: '첫 라운드 끝내기', done: (s) => rounds(s) >= 1 } },
-    { title: '공개와 베팅', text: `${sm[3]} ${sm[4]} ${sm[5]}`, play: { board: 'poker', make, bot: 'easy', goal: '두 라운드 더 끝내기', done: (s) => rounds(s) >= 3 } },
-    { title: '승리 조건', text: `${sm[6]} 이제 봇과 한 판 두어 보거나, 로비에서 다른 사람과 대국해 보세요.` },
+    { title: '카드 내기', text: `${sm[1]} ${sm[2]} 판에서 자리마다 카드를 한 장씩 골라 '뒷면으로 내기'를 눌러 보세요. 베팅 차례가 오면 체크나 콜을 눌러도 됩니다.`, play: { board: 'poker', make, bot: tutor, goal: '첫 라운드 끝내기', done: (s) => rounds(s) >= 1 } },
+    { title: '공개와 베팅', text: `${sm[3]} ${sm[4]} ${sm[5]} 높은 조합을 냈다면 베팅을 올려 칩을 더 가져와 보세요.`, play: { board: 'poker', make, bot: tutor, goal: '두 라운드 더 끝내기', done: (s) => rounds(s) >= 3 } },
+    { title: '승리 조건', text: sm[6] },
+    {
+      title: '연습 문제: 마지막 라운드 역전',
+      text: '마지막 10라운드, 칩이 28 대 32로 뒤져 있습니다. 기록지를 보면 상대는 백의 자리 1·2·3을 모두 써서 0만 남았고, 나는 백의 자리 3이 남아 있습니다. 백의 자리 3으로 승부해서 역전해 보세요. 베팅을 올리면 더 크게 이깁니다.',
+      play: { board: 'poker-final', make: pokerComeback, bot: tutor, goal: '마지막 라운드를 이겨서 판 승리하기', done: (s) => winner(s) === 0, fail: (s) => winner(s) != null && winner(s) !== 0 },
+    },
+    { title: '승리했습니다!', text: '역전승입니다. 실제 대국에서는 상대가 이렇게 쉽게 져 주지 않습니다. 기록지로 상대가 쓴 카드를 세어 보면 남은 카드를 짐작할 수 있습니다. 이제 봇과 한 판 두어 보거나, 로비에서 다른 사람과 대국해 보세요.' },
   ];
 }
 
@@ -101,9 +115,15 @@ function trickSteps(game: GameEntry): Step[] {
     { title: card(1).title, text: card(1).text, svg: card(1).svg },
     { title: card(2).title, text: `${card(2).text} 이번 트릭은 내가 선입니다. 손패에서 카드를 한 장 내 보세요. 낼 수 없는 카드는 눌리지 않습니다.`, play: { board: 'trick', make, bot: 'easy', goal: '첫 트릭 끝내기', done: (s) => tricks(s) >= 1 } },
     { title: card(3).title, text: `${card(3).text} 가운데 숫자 개수를 보면서 가장 많은 숫자에 붙어 보세요.`, play: { board: 'trick', make, bot: 'easy', goal: '트릭 두 번 더 끝내기', done: (s) => tricks(s) >= 3 } },
-    { title: card(4).title, text: `${card(4).text} 동률을 만들 수 있을 것 같으면 가장 작은 카드를 노려 보세요.`, play: { board: 'trick', make, bot: 'easy', goal: '트릭 두 번 더 끝내기', done: (s) => tricks(s) >= 5 } },
+    { title: card(4).title, text: card(4).text, svg: card(4).svg },
     { title: card(5).title, text: card(5).text, svg: card(5).svg },
-    { title: card(6).title, svg: card(6).svg, text: `${card(6).text} 이제 봇과 한 판 해 보거나, 로비에서 다른 사람들과 대국해 보세요.` },
+    { title: card(6).title, text: card(6).text, svg: card(6).svg },
+    {
+      title: '연습 문제: 마지막 트릭 역전',
+      text: '3라운드라 점수가 2배이고, 남은 트릭은 둘입니다. 나는 27점, 1등은 37점입니다. 테이블에 14·04·34가 나와 4가 셋입니다. 내 손의 00을 내면 0도 셋이 되어 동률이 되고, 가장 작은 카드가 혼자 4점의 2배인 8점을 얻습니다. 동률을 만들어 역전해 보세요.',
+      play: { board: 'trick-final', make: trickComeback, bot: 'easy', goal: '동률을 만들어 1등으로 끝내기', done: (s) => winner(s) === 0, fail: (s) => (s as { over: unknown }).over != null && winner(s) !== 0 },
+    },
+    { title: '승리했습니다!', text: '동률 한 번으로 10점 차를 뒤집었습니다. 실제 대국에서는 다수에 붙어 점수를 쌓을지, 동률로 판을 깰지 매 트릭 고르게 됩니다. 이제 봇과 한 판 해 보거나, 로비에서 다른 사람들과 대국해 보세요.' },
   ];
 }
 
@@ -148,7 +168,7 @@ export function Tutorial({ game, onBot, onClose }: { game: GameEntry; onBot: () 
             )}
           </div>
         </div>
-        {step.play && <div className="tut-board"><game.Component m={sb.m} /></div>}
+        {step.play && <div className="tut-board"><game.Component key={board} m={sb.m} /></div>}
       </div>
     </section>
   );

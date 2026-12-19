@@ -17,7 +17,8 @@ const placeText = (p: number) => `${p}위`;
 export function NumberTrickGame({ m, onRematch }: { m: Match; onRematch?: () => void }) {
   const humans = m.humans;
   const [viewer, setViewer] = useState<Seat>(humans[0] ?? 0);
-  const [seenRound, setSeenRound] = useState(1);
+  // 이미 진행 중인 라운드에서 화면을 열면(튜토리얼 연습 문제, 새로고침) 지난 라운드 결과 창은 띄우지 않습니다
+  const [seenRound, setSeenRound] = useState(() => (m.view(humans[0] ?? 0) as TrickView).round);
   const name = m.name;
 
   const target = m.humanToAct[0] ?? viewer;
