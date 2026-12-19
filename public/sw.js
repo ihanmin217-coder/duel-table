@@ -4,9 +4,9 @@ self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
 self.addEventListener('push', (e) => {
   let d = {};
-  try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'duel-table', body: e.data ? e.data.text() : '' }; }
+  try { d = e.data ? e.data.json() : {}; } catch { d = { title: '룰-하우스', body: e.data ? e.data.text() : '' }; }
   e.waitUntil(
-    self.registration.showNotification(d.title || 'duel-table', {
+    self.registration.showNotification(d.title || '룰-하우스', {
       body: d.body || '',
       tag: d.tag,
       renotify: true,

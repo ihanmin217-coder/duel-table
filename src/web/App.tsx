@@ -111,7 +111,7 @@ export function App() {
       <header className="top">
         <div className="bar">
           <button className="brand" onClick={home}>
-            duel-table
+            룰-하우스
           </button>
           <nav>
             {playing && (

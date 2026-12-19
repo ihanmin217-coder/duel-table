@@ -66,7 +66,7 @@ Deno.serve(async (req) => {
         const host = Deno.env.get('SMTP_HOST') ?? 'smtp.naver.com';
         const from = Deno.env.get('SMTP_FROM') ?? (smtpUser.includes('@') ? smtpUser : `${smtpUser}@naver.com`);
         const client = new SMTPClient({ connection: { hostname: host, port: Number(Deno.env.get('SMTP_PORT') ?? 465), tls: true, auth: { username: smtpUser, password: smtpPass } } });
-        await client.send({ from: `duel-table <${from}>`, to, subject: title, content: `${body}\n\n대국으로 가기: ${url}\n\n알림은 사이트의 내 설정에서 끌 수 있습니다.` });
+        await client.send({ from: `룰-하우스 <${from}>`, to, subject: title, content: `${body}\n\n대국으로 가기: ${url}\n\n알림은 사이트의 내 설정에서 끌 수 있습니다.` });
         await client.close();
         out.email = 'ok';
       }
