@@ -10,6 +10,9 @@ export function useOnlineMatch(id: string) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const last = useRef(-1);
+  const mvRef = useRef<MatchView | null>(null);
+  mvRef.current = mv;
+  const lastSlow = useRef(Date.now());
 
   const refresh = useCallback(async () => {
     try {
@@ -32,8 +35,16 @@ export function useOnlineMatch(id: string) {
       .channel(`match:${id}`)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'matches', filter: `id=eq.${id}` }, () => refresh())
       .subscribe();
-    // 실시간 연결이 끊겨도 따라가도록 가끔 다시 확인합니다
-    const t = setInterval(refresh, 15000);
+    // 실시간 연결이 끊겨도 따라가도록 가끔 다시 확인합니다.
+    // 랭크전은 이 확인이 "아직 접속해 있음" 신호이기도 해서 8초마다 합니다 (45초 넘게 없으면 연결 끊김 패배)
+    const t = setInterval(() => {
+      const v = mvRef.current;
+      if (!v || v.status !== 'playing' || !v.ranked) {
+        if (Date.now() - lastSlow.current < 15000) return;
+      }
+      lastSlow.current = Date.now();
+      refresh();
+    }, 8000);
     const onVisible = () => document.visibilityState === 'visible' && refresh();
     document.addEventListener('visibilitychange', onVisible);
     return () => {

@@ -916,6 +916,7 @@ var TIME_PRESETS = {
   m180: { kind: "move", sec: 180 },
   t3: { kind: "total", sec: 180 },
   t5: { kind: "total", sec: 300 },
+  t7: { kind: "total", sec: 420 },
   t10: { kind: "total", sec: 600 },
   a12: { kind: "async", hours: 12 },
   a24: { kind: "async", hours: 24 },
@@ -923,18 +924,24 @@ var TIME_PRESETS = {
 };
 var LIVE_TIME_OPTIONS = {
   "sudoku-duel": ["none", "m30", "m60", "t3", "t5", "t10"],
-  "one-two-three-poker": ["none", "m60", "m120"],
-  "number-trick": ["none", "m30", "m60"],
-  oetonggil: ["none", "m60", "m180"]
+  "one-two-three-poker": ["none", "m60", "m120", "t3", "t5", "t10"],
+  "number-trick": ["none", "m30", "m60", "t3", "t5", "t10"],
+  oetonggil: ["none", "m60", "m180", "t3", "t5", "t10"]
 };
 var ASYNC_TIME_OPTIONS = ["a12", "a24", "a72"];
-var RANKED_TIME = "m60";
+var RANKED_TIME = "t7";
 var RANKED_TIME_BY_GAME = {};
 var rankedTime = (game) => RANKED_TIME_BY_GAME[game] ?? RANKED_TIME;
 var RANKED_OPTIONS = {
   "number-trick": (o) => ({ players: o.players === "3" ? "3" : "4" })
 };
 var RATING_FIRST_GAMES = ["one-two-three-poker"];
+var PLACEMENT_GAMES = 3;
+var PLACEMENT_BOTS = ["easy", "normal", "hard"];
+var BOT_RATING = { easy: 1300, normal: 1500, hard: 1700 };
+var BOT_LABEL = { easy: "쉬움", normal: "보통", hard: "어려움" };
+var botTier = (rating) => rating < 1400 ? "easy" : rating < 1600 ? "normal" : "hard";
+var DISCONNECT_MS = 45e3;
 var ASYNC_GAMES = ["sudoku-duel"];
 function limitMs(tc, clock, seat) {
   if (tc.kind === "move") return tc.sec * 1e3;
@@ -1003,6 +1010,31 @@ function spec(game) {
   const g = GAME_SPECS[game];
   if (!g) throw new ServiceError("game", "없는 게임입니다.");
   return g;
+}
+async function seatNames(db, m) {
+  const all = seatIds(m);
+  const nick = await db.nicknames(all.filter((x) => !!x));
+  return all.map((u, p) => {
+    const b = m.bots?.[p];
+    if (b) return `AI · ${BOT_LABEL[b]}`;
+    return u ? nick[u] ?? "이름 없음" : null;
+  });
+}
+var humanSeats = (m) => seatIds(m).flatMap((u, p) => u && !m.bots?.[p] ? [p] : []);
+async function runBots(db, m, g, state, n) {
+  if (!m.bots?.some(Boolean) || !g.def.bot) return { state, n };
+  for (let guard = 0; guard < 500 && !g.def.result(state); guard++) {
+    const seat = g.def.toAct(state).find((p) => m.bots?.[p]);
+    if (seat === void 0) break;
+    const mv = g.def.bot(state, seat, m.bots[seat], mulberry32((m.seed ^ Math.imul(n + 1, 2654435761)) >>> 0));
+    if (mv == null) break;
+    const r = g.def.play(state, seat, mv);
+    if (!r.ok) break;
+    if (!await db.insertMove(m.id, n, seat, mv)) break;
+    state = r.state;
+    n++;
+  }
+  return { state, n };
 }
 function seatOf(m, user) {
   const i = seatIds(m).indexOf(user);
@@ -1104,34 +1136,54 @@ async function load(db, user, id, now = Date.now()) {
   const g = spec(m.game);
   const moves = await db.listMoves(id);
   const state = replay(g.def, m.config, m.seed, moves);
+  let seen = [];
   if (m.status === "playing") {
     if (!m.clock && m.time_control.kind !== "none") {
       const patch = clockPatch(g, m, state, null, null, now);
       await db.updateMatch(id, patch);
       m = { ...m, ...patch };
+      if (m.ranked) await db.touch(id, humanSeats(m));
     }
     const n = m.seats ?? 2;
     const loser = n > 2 ? timeoutLoser(m, now) : null;
-    const timeout = n > 2 ? loser === null ? null : forfeit(g, state, loser, n, "timeout") : timeoutResult(m, now);
-    if (timeout) {
-      const patch = { status: "over", result: timeout, ...noDeadlines(n) };
+    let end = n > 2 ? loser === null ? null : forfeit(g, state, loser, n, "timeout") : timeoutResult(m, now);
+    if (!end && m.ranked) {
+      seen = await db.seen(id);
+      const gone = disconnected(m, seen, now);
+      if (gone !== null) end = forfeit(g, state, gone, n, "disconnect");
+    }
+    if (end) {
+      const patch = { status: "over", result: end, ...noDeadlines(n) };
       await db.updateMatch(id, patch);
       m = (m.ranked ? await db.getMatch(id) : null) ?? { ...m, ...patch };
+    } else if (m.ranked) {
+      await db.touch(id, [seat]);
+      seen = seen.map((t, p) => p === seat ? now : t);
     }
   }
-  return { m, seat, g, moves, state };
+  return { m, seat, g, moves, state, seen };
 }
-async function toView(db, m, seat, def, state, moveCount) {
+function disconnected(m, seen, now) {
+  let lo = null;
+  for (const p of humanSeats(m)) {
+    const t = seen[p];
+    if (t == null || now - t <= DISCONNECT_MS) continue;
+    if (lo === null || t < seen[lo]) lo = p;
+  }
+  return lo;
+}
+async function toView(db, m, seat, def, state, moveCount, seen = []) {
   const all = seatIds(m);
-  const nick = await db.nicknames(all.filter((x) => !!x));
+  const names = await seatNames(db, m);
   const playing = m.status === "playing";
+  const now = Date.now();
   const toAct3 = playing ? def.toAct(state) : [];
   return {
     id: m.id,
     game: m.game,
     status: m.status,
     seat,
-    names: all.map((u) => u ? nick[u] ?? "이름 없음" : null),
+    names,
     view: def.view(state, seat),
     legal: toAct3.includes(seat) ? def.legalMoves(state, seat) : [],
     toAct: toAct3,
@@ -1147,48 +1199,88 @@ async function toView(db, m, seat, def, state, moveCount) {
       deadline: deadlinesOf(m).map((d) => d ? Date.parse(d) : null),
       bank: all.map((_, p) => m.clock && m.time_control.kind === "total" && m.clock.since[p] === null ? m.clock.bank[p] : null),
       now: Date.now()
-    } : null
+    } : null,
+    away: playing && m.ranked ? all.map((_, p) => seen[p] != null && now - seen[p] > 1e4 ? now - seen[p] : null) : null,
+    bots: m.bots ?? null
   };
 }
 async function getMatchView(db, user, id) {
-  const { m, seat, g, moves, state } = await load(db, user, id);
-  return toView(db, m, seat, g.def, state, moves.length);
+  const { m, seat, g, moves, state, seen } = await load(db, user, id);
+  return toView(db, m, seat, g.def, state, moves.length, seen);
 }
 async function playMove(db, user, id, move) {
   for (let attempt = 0; attempt < 4; attempt++) {
-    const { m, seat, g, moves, state } = await load(db, user, id);
+    const { m, seat, g, moves, state, seen } = await load(db, user, id);
     if (m.status !== "playing") throw new ServiceError("status", m.status === "waiting" ? "상대가 아직 들어오지 않았습니다." : "끝난 대국입니다.");
     if (!g.def.toAct(state).includes(seat)) throw new ServiceError("turn", "지금은 내 차례가 아닙니다.");
     const r = g.def.play(state, seat, move);
     if (!r.ok) throw new ServiceError(`illegal:${r.reason}`, "규칙에 맞지 않는 수입니다.");
     if (!await db.insertMove(id, moves.length, seat, move)) continue;
-    const result = g.def.result(r.state);
-    const patch = { move_count: moves.length + 1 };
+    const after_ = await runBots(db, m, g, r.state, moves.length + 1);
+    const result = g.def.result(after_.state);
+    const patch = { move_count: after_.n };
     if (result) Object.assign(patch, { status: "over", result, ...noDeadlines(m.seats ?? 2) });
-    else Object.assign(patch, clockPatch(g, m, r.state, m.clock, seat, Date.now()));
+    else Object.assign(patch, clockPatch(g, m, after_.state, m.clock, seat, Date.now()));
     await db.updateMatch(id, patch);
     const after = result && m.ranked ? await db.getMatch(id) ?? { ...m, ...patch } : { ...m, ...patch };
-    return toView(db, after, seat, g.def, r.state, moves.length + 1);
+    return toView(db, after, seat, g.def, after_.state, after_.n, seen);
   }
   throw new ServiceError("busy", "잠시 후 다시 시도해 주세요.", 409);
 }
 async function resign(db, user, id) {
-  const { m, seat, g, state, moves } = await load(db, user, id);
+  const { m, seat, g, state, moves, seen } = await load(db, user, id);
   if (m.status !== "playing") throw new ServiceError("status", "끝난 대국입니다.");
   const result = forfeit(g, state, seat, m.seats ?? 2, "resign");
   await db.updateMatch(id, { status: "over", result, ...noDeadlines(m.seats ?? 2) });
   const after = m.ranked ? await db.getMatch(id) ?? { ...m, status: "over", result } : { ...m, status: "over", result };
-  return toView(db, after, seat, g.def, state, moves.length);
+  return toView(db, after, seat, g.def, state, moves.length, seen);
 }
-async function queueMatch(db, user, game, rand = Math.random, options = {}) {
+async function queueMatch(db, user, game, rand = Math.random, options = {}, wantBot = false) {
   await ensureAllowed(db, user);
   const g = spec(game);
   const opts = RANKED_OPTIONS[game]?.(options) ?? {};
   const size = seatCount(g, g.makeConfig(0, opts));
   const ratingFirst = RATING_FIRST_GAMES.includes(game);
+  const st = await db.rankStatus(user, game);
+  const info = { placement: Math.min(st.seasonGames, PLACEMENT_GAMES), tier: botTier(st.rating) };
+  const going = await db.activeRanked(user, game);
+  if (going) {
+    await db.unqueue(user);
+    return { matched: going, ...info };
+  }
+  if (st.seasonGames < PLACEMENT_GAMES || wantBot) {
+    if (!g.def.bot) throw new ServiceError("bot", "이 게임은 AI가 없습니다.");
+    const level = st.seasonGames < PLACEMENT_GAMES ? PLACEMENT_BOTS[st.seasonGames] : botTier(st.rating);
+    await db.unqueue(user);
+    return { matched: await createBotMatch(db, user, game, opts, size, level, st.rating, rand), ...info };
+  }
   const first = ratingFirst ? 0 : Math.floor(rand() * size);
   const matched = await db.tryPair(game, user, g.makeConfig(first, opts), Math.floor(rand() * 2 ** 31), TIME_PRESETS[rankedTime(game)], size, ratingFirst);
-  return { matched };
+  return { matched, ...info };
+}
+async function createBotMatch(db, user, game, opts, size, level, rating, rand) {
+  const g = spec(game);
+  const me = Math.floor(rand() * size);
+  const first = RATING_FIRST_GAMES.includes(game) ? rating > BOT_RATING[level] ? me : rating < BOT_RATING[level] ? (me + 1) % size : Math.floor(rand() * size) : Math.floor(rand() * size);
+  const seats = Array.from({ length: size }, (_, p) => p === me ? user : null);
+  const row = await db.insertMatch({
+    game,
+    config: g.makeConfig(first, opts),
+    seed: Math.floor(rand() * 2 ** 31),
+    seat0: seats[0],
+    seat1: seats[1],
+    ...size > 2 ? { seat2: seats[2], seat3: seats[3] ?? null, seats: size } : {},
+    invite_code: null,
+    status: "playing",
+    is_public: false,
+    ranked: true,
+    bots: seats.map((u) => u ? null : level),
+    time_control: TIME_PRESETS[rankedTime(game)],
+    created_by: user
+  });
+  const done = await runBots(db, row, g, replay(g.def, row.config, row.seed, []), 0);
+  if (done.n) await db.updateMatch(row.id, { move_count: done.n });
+  return row.id;
 }
 async function closeMatchesFor(db, user, ids) {
   await db.unqueue(user);
@@ -1233,9 +1325,7 @@ async function replayMatch(db, user, id) {
     state = r.state;
     frames.push(g.def.view(state, seat));
   }
-  const all = seatIds(m);
-  const nick = await db.nicknames(all.filter((x) => !!x));
-  return { game: m.game, seat, names: all.map((u) => u ? nick[u] ?? "이름 없음" : null), frames, result: m.result };
+  return { game: m.game, seat, names: await seatNames(db, m), frames, result: m.result };
 }
 
 // src/server/edge.ts
@@ -1282,6 +1372,27 @@ function supabaseStore(sb) {
     unqueue: async (user) => {
       await one(sb.from("match_queue").delete().eq("user_id", user));
     },
+    rankStatus: async (user, game) => {
+      const rows = await one(sb.rpc("rank_status", { p_user: user, p_game: game }));
+      return { rating: rows?.[0]?.rating ?? 1500, seasonGames: rows?.[0]?.season_games ?? 0 };
+    },
+    activeRanked: async (user, game) => {
+      const rows = await one(
+        sb.from("matches").select("id").eq("game", game).eq("ranked", true).eq("status", "playing").or(`seat0.eq.${user},seat1.eq.${user},seat2.eq.${user},seat3.eq.${user}`).order("created_at", { ascending: false }).limit(1)
+      );
+      return rows[0]?.id ?? null;
+    },
+    touch: async (id, seats) => {
+      if (!seats.length) return;
+      const at = (/* @__PURE__ */ new Date()).toISOString();
+      await one(sb.from("match_presence").upsert(seats.map((seat) => ({ match_id: id, seat, seen_at: at }))));
+    },
+    seen: async (id) => {
+      const rows = await one(sb.from("match_presence").select("seat, seen_at").eq("match_id", id));
+      const out = [null, null, null, null];
+      for (const r of rows) out[r.seat] = Date.parse(r.seen_at);
+      return out;
+    },
     blockedAmong: async (user, others) => {
       if (!others.length) return false;
       const a = `blocker.eq.${user},blocked.in.(${others.join(",")})`;
@@ -1323,7 +1434,7 @@ Deno.serve(async (req) => {
       case "replay":
         return json(await replayMatch(db, user, String(body.id)));
       case "queue":
-        return json(await queueMatch(db, user, String(body.game), Math.random, typeof body.options === "object" && body.options ? body.options : {}));
+        return json(await queueMatch(db, user, String(body.game), Math.random, typeof body.options === "object" && body.options ? body.options : {}, body.bot === true));
       case "unqueue":
         await unqueueMatch(db, user);
         return json({ ok: true });

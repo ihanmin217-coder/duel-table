@@ -26,6 +26,10 @@ function store(blocks: [string, string][] = [], restricted: string[] = []): Stor
     async nicknames(ids) { return Object.fromEntries(ids.map((i) => [i, `닉-${i}`])); },
     async tryPair() { return null; },
     async unqueue() {},
+    async rankStatus() { return { rating: 1500, seasonGames: 3 }; },
+    async activeRanked() { return null; },
+    async touch() {},
+    async seen() { return [null, null, null, null]; },
     async blockedAmong(user, others) { return blocks.some(([a, b]) => (a === user && others.includes(b)) || (b === user && others.includes(a))); },
     async restricted(user) { return restricted.includes(user); },
   };

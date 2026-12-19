@@ -60,6 +60,29 @@ function supabaseStore(sb: any): Store {
     unqueue: async (user) => {
       await one(sb.from('match_queue').delete().eq('user_id', user));
     },
+    rankStatus: async (user, game) => {
+      const rows = (await one(sb.rpc('rank_status', { p_user: user, p_game: game }))) as { rating: number; season_games: number }[];
+      return { rating: rows?.[0]?.rating ?? 1500, seasonGames: rows?.[0]?.season_games ?? 0 };
+    },
+    activeRanked: async (user, game) => {
+      const rows = (await one(
+        sb.from('matches').select('id').eq('game', game).eq('ranked', true).eq('status', 'playing')
+          .or(`seat0.eq.${user},seat1.eq.${user},seat2.eq.${user},seat3.eq.${user}`)
+          .order('created_at', { ascending: false }).limit(1),
+      )) as { id: string }[];
+      return rows[0]?.id ?? null;
+    },
+    touch: async (id, seats) => {
+      if (!seats.length) return;
+      const at = new Date().toISOString();
+      await one(sb.from('match_presence').upsert(seats.map((seat) => ({ match_id: id, seat, seen_at: at }))));
+    },
+    seen: async (id) => {
+      const rows = (await one(sb.from('match_presence').select('seat, seen_at').eq('match_id', id))) as { seat: number; seen_at: string }[];
+      const out: (number | null)[] = [null, null, null, null];
+      for (const r of rows) out[r.seat] = Date.parse(r.seen_at);
+      return out;
+    },
     blockedAmong: async (user, others) => {
       if (!others.length) return false;
       const a = `blocker.eq.${user},blocked.in.(${others.join(',')})`;
@@ -103,7 +126,7 @@ Deno.serve(async (req: Request) => {
       case 'replay':
         return json(await replayMatch(db, user, String(body.id)));
       case 'queue':
-        return json(await queueMatch(db, user, String(body.game), Math.random, typeof body.options === 'object' && body.options ? body.options : {}));
+        return json(await queueMatch(db, user, String(body.game), Math.random, typeof body.options === 'object' && body.options ? body.options : {}, body.bot === true));
       case 'unqueue':
         await unqueueMatch(db, user);
         return json({ ok: true });

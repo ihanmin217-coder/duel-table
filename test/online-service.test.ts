@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RecordedMove, Seat } from '../src/core/game.js';
-import { advanceClock, createMatch, replayMatch, joinMatch, getMatchView, leaveMatch, playMove, queueMatch, resign, startMatch, unqueueMatch, ServiceError, type MatchRow, type Store } from '../src/server/service.js';
+import { advanceClock, LIVE_TIME_OPTIONS, rankedTime, TIME_PRESETS, createMatch, replayMatch, joinMatch, getMatchView, leaveMatch, playMove, queueMatch, resign, startMatch, unqueueMatch, ServiceError, type MatchRow, type Store } from '../src/server/service.js';
 import { mulberry32 } from '../src/core/game.js';
 
 /** 메모리 저장소: 서버 함수의 Supabase 저장소와 같은 약속을 지킵니다 */
-function memStore(): Store & { moves: Map<string, RecordedMove<unknown>[]>; ratings: Map<string, number>; raw: (id: string) => MatchRow } {
+function memStore(): Store & { moves: Map<string, RecordedMove<unknown>[]>; ratings: Map<string, number>; seasonGames: Map<string, number>; raw: (id: string) => MatchRow } {
   const matches = new Map<string, MatchRow>();
+  const seasonGames = new Map<string, number>();
+  const presence = new Map<string, number[]>();
   const ratings = new Map<string, number>(); // 게임 구분 없이 사용자별 레이팅 (기본 1500)
   const moves = new Map<string, RecordedMove<unknown>[]>();
   const queue: { user: string; game: string; size: number }[] = [];
@@ -13,6 +15,7 @@ function memStore(): Store & { moves: Map<string, RecordedMove<unknown>[]>; rati
   return {
     moves,
     ratings,
+    seasonGames,
     raw: (id) => matches.get(id)!,
     async getMatch(id) { return structuredClone(matches.get(id) ?? null); },
     async getMatchByCode(code) { return structuredClone([...matches.values()].find((m) => m.invite_code === code) ?? null); },
@@ -57,6 +60,13 @@ function memStore(): Store & { moves: Map<string, RecordedMove<unknown>[]>; rati
       return id;
     },
     async unqueue(user) { queue.splice(0, queue.length, ...queue.filter((q) => q.user !== user)); },
+    // 기본은 배치를 마친 사람(3판). 배치 시험은 seasonGames를 직접 정합니다
+    async rankStatus(user) { return { rating: ratings.get(user) ?? 1500, seasonGames: seasonGames.get(user) ?? 3 }; },
+    async activeRanked(user, game) {
+      return [...matches.values()].find((m) => m.ranked && m.status === 'playing' && m.game === game && [m.seat0, m.seat1, m.seat2, m.seat3].includes(user))?.id ?? null;
+    },
+    async touch(id, seats) { const l = presence.get(id) ?? []; for (const p of seats) l[p] = Date.now(); presence.set(id, l); },
+    async seen(id) { const l = presence.get(id) ?? []; return [0, 1, 2, 3].map((p) => l[p] ?? null); },
   };
 }
 
@@ -155,20 +165,20 @@ describe('온라인 대국 서비스', () => {
 
   it('랜덤 매칭: 같은 게임을 기다리는 두 사람이 바로 랭크전을 시작합니다', async () => {
     const db = memStore();
-    expect(await queueMatch(db, 'A', 'sudoku-duel')).toEqual({ matched: null });
-    expect(await queueMatch(db, 'C', 'one-two-three-poker')).toEqual({ matched: null }); // 다른 게임끼리는 안 묶임
-    expect(await queueMatch(db, 'A', 'sudoku-duel')).toEqual({ matched: null }); // 다시 불러도 혼자
+    expect(await queueMatch(db, 'A', 'sudoku-duel')).toMatchObject({ matched: null });
+    expect(await queueMatch(db, 'C', 'one-two-three-poker')).toMatchObject({ matched: null }); // 다른 게임끼리는 안 묶임
+    expect(await queueMatch(db, 'A', 'sudoku-duel')).toMatchObject({ matched: null }); // 다시 불러도 혼자
     const { matched } = await queueMatch(db, 'B', 'sudoku-duel');
     expect(matched).not.toBeNull();
     // 먼저 기다린 사람은 다음 확인 때 같은 대국을 받습니다
-    expect(await queueMatch(db, 'A', 'sudoku-duel')).toEqual({ matched });
+    expect(await queueMatch(db, 'A', 'sudoku-duel')).toMatchObject({ matched });
     const v = await getMatchView(db, 'A', matched!);
     expect(v.status).toBe('playing');
     expect(v.ranked).toBe(true);
     expect(v.seat).toBe(0);
     expect(v.inviteCode).toBeNull();
     await unqueueMatch(db, 'C');
-    expect(await queueMatch(db, 'D', 'one-two-three-poker')).toEqual({ matched: null });
+    expect(await queueMatch(db, 'D', 'one-two-three-poker')).toMatchObject({ matched: null });
     expect(await err(queueMatch(db, 'A', 'nope'))).toBe('game');
   });
 
@@ -279,16 +289,16 @@ describe('온라인 대국 서비스', () => {
 
     it('랭크전: 3인·4인 대기열이 따로이고, 다 모이면 시작합니다', async () => {
       const db = memStore();
-      expect(await queueMatch(db, 'A', 'number-trick', Math.random, { players: '3' })).toEqual({ matched: null });
-      expect(await queueMatch(db, 'B', 'number-trick', Math.random, { players: '4' })).toEqual({ matched: null });
-      expect(await queueMatch(db, 'C', 'number-trick', Math.random, { players: '3' })).toEqual({ matched: null });
+      expect(await queueMatch(db, 'A', 'number-trick', Math.random, { players: '3' })).toMatchObject({ matched: null });
+      expect(await queueMatch(db, 'B', 'number-trick', Math.random, { players: '4' })).toMatchObject({ matched: null });
+      expect(await queueMatch(db, 'C', 'number-trick', Math.random, { players: '3' })).toMatchObject({ matched: null });
       const { matched } = await queueMatch(db, 'D', 'number-trick', Math.random, { players: '3' });
       expect(matched).not.toBeNull();
-      expect(await queueMatch(db, 'A', 'number-trick', Math.random, { players: '3' })).toEqual({ matched });
+      expect(await queueMatch(db, 'A', 'number-trick', Math.random, { players: '3' })).toMatchObject({ matched });
       const v = await getMatchView(db, 'C', matched!);
       expect(v.names).toHaveLength(3);
       expect(v.ranked).toBe(true);
-      expect(await queueMatch(db, 'B', 'number-trick', Math.random, { players: '4' })).toEqual({ matched: null });
+      expect(await queueMatch(db, 'B', 'number-trick', Math.random, { players: '4' })).toMatchObject({ matched: null });
     });
   });
 
@@ -346,23 +356,55 @@ describe('온라인 대국 서비스', () => {
       expect(b.clock?.deadline).toEqual([null, T0 + 24 * 3_600_000]);
       expect(await err(createMatch(db, 'A', { game: 'one-two-three-poker', first: 'me', time: 'a24' }))).toBe('time');
       expect(await err(createMatch(db, 'A', { game: 'sudoku-duel', first: 'me', time: 'x9' }))).toBe('time');
-      // 게임별 선택지: 스도쿠는 각자 5분, 포커는 없음·턴당 60초·120초
+      // 게임별 선택지: 스도쿠는 각자 5분, 포커는 없음·턴당 60초·120초·각자 3·5·10분
       expect((await createMatch(db, 'A', { game: 'sudoku-duel', first: 'me', time: 't5' })).timeControl).toEqual({ kind: 'total', sec: 300 });
       expect((await createMatch(db, 'A', { game: 'one-two-three-poker', first: 'me', time: 'm120' })).timeControl).toEqual({ kind: 'move', sec: 120 });
       expect(await err(createMatch(db, 'A', { game: 'one-two-three-poker', first: 'me', time: 'm30' }))).toBe('time');
-      expect(await err(createMatch(db, 'A', { game: 'one-two-three-poker', first: 'me', time: 't3' }))).toBe('time');
+      expect(await err(createMatch(db, 'A', { game: 'one-two-three-poker', first: 'me', time: 't7' }))).toBe('time');
       expect(await err(createMatch(db, 'A', { game: 'sudoku-duel', first: 'me', time: 'm120' }))).toBe('time');
     });
 
-    it('랭크전은 한 수 60초이고, 처음 열 때 시계가 걸립니다', async () => {
+    it('랭크전은 각자 7분이고, 처음 열 때 시계가 걸립니다', async () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(T0);
       const db = memStore();
       await queueMatch(db, 'A', 'sudoku-duel');
       const { matched } = await queueMatch(db, 'B', 'sudoku-duel');
       const v = await getMatchView(db, 'B', matched!);
-      expect(v.timeControl).toEqual({ kind: 'move', sec: 60 });
-      expect(v.clock?.deadline.filter(Boolean)).toEqual([T0 + 60_000]);
+      expect(v.timeControl).toEqual({ kind: 'total', sec: 420 });
+      expect(v.clock?.deadline.filter(Boolean)).toEqual([T0 + 420_000]);
+    });
+
+    it('랭크전은 모든 게임이 같은 각자 7분 하나로 고정입니다', () => {
+      for (const game of Object.keys(LIVE_TIME_OPTIONS)) expect(TIME_PRESETS[rankedTime(game)]).toEqual({ kind: 'total', sec: 420 });
+    });
+
+    it('모든 게임에서 한 수 시간과 각자 시간을 고를 수 있습니다', async () => {
+      const db = memStore();
+      for (const game of Object.keys(LIVE_TIME_OPTIONS)) {
+        const opts = LIVE_TIME_OPTIONS[game];
+        expect(opts.some((k) => TIME_PRESETS[k].kind === 'move')).toBe(true);
+        expect(opts.some((k) => TIME_PRESETS[k].kind === 'total')).toBe(true);
+        const v = await createMatch(db, 'A', { game, first: 'me', time: 't5' });
+        expect(v.timeControl).toEqual({ kind: 'total', sec: 300 });
+      }
+    });
+
+    it('포커 각자 5분: 내 차례에 쓴 시간만 내 시계에서 줄어듭니다', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(T0);
+      const db = memStore();
+      const a = await createMatch(db, 'A', { game: 'one-two-three-poker', first: 'me', time: 't5' }, mulberry32(3));
+      await joinMatch(db, 'B', a.inviteCode!);
+      const v0 = await startMatch(db, 'A', a.id);
+      const first = v0.toAct[0];
+      const who = first === 0 ? 'A' : 'B';
+      vi.setSystemTime(T0 + 20_000);
+      const legal = (await getMatchView(db, who, a.id)).legal;
+      await playMove(db, who, a.id, legal[0]);
+      const clock = db.raw(a.id).clock!;
+      expect(clock.bank[first]).toBe(300_000 - 20_000);
+      expect(clock.bank[1 - first]).toBe(300_000);
     });
   });
 
@@ -389,7 +431,7 @@ describe('온라인 대국 서비스', () => {
       expect(end.result).toEqual({ winner: 0, reason: 'timeout' });
     });
 
-    it('시간 제한은 없음·한 수 60초·3분, 랭크전은 한 수 60초입니다', async () => {
+    it('시간 제한은 없음·한 수 60초·3분·각자 시간, 랭크전은 각자 7분입니다', async () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(T0);
       const db = memStore();
@@ -398,8 +440,85 @@ describe('온라인 대국 서비스', () => {
       await queueMatch(db, 'A', 'oetonggil');
       const { matched } = await queueMatch(db, 'B', 'oetonggil');
       const v = await getMatchView(db, 'B', matched!);
-      expect(v.timeControl).toEqual({ kind: 'move', sec: 60 });
+      expect(v.timeControl).toEqual({ kind: 'total', sec: 420 });
       expect((v.view as { deck: string }).deck).toBe('basic');
+    });
+  });
+
+  describe('랭크전 AI·배치·연결 끊김', () => {
+    afterEach(() => vi.useRealTimers());
+    const T0 = Date.parse('2026-12-19T00:00:00Z');
+
+    it('배치 경기(시즌 첫 3판)는 쉬움·보통·어려움 AI와 차례로 바로 시작합니다', async () => {
+      const db = memStore();
+      for (const [n, level] of [[0, 'easy'], [1, 'normal'], [2, 'hard']] as const) {
+        db.seasonGames.set('A', n);
+        const r = await queueMatch(db, 'A', 'sudoku-duel', mulberry32(n + 1));
+        expect(r.placement).toBe(n);
+        const v = await getMatchView(db, 'A', r.matched!);
+        expect(v.ranked).toBe(true);
+        expect(v.bots?.[1 - v.seat]).toBe(level);
+        expect(v.names[1 - v.seat]).toMatch(/^AI · /);
+        // 이미 진행 중이면 새로 만들지 않고 그 대국을 돌려줍니다
+        expect((await queueMatch(db, 'A', 'sudoku-duel')).matched).toBe(r.matched);
+        await resign(db, 'A', r.matched!);
+      }
+    });
+
+    it('배치 뒤에는 사람을 기다리다 원하면 레이팅 구간 AI와 둡니다', async () => {
+      const db = memStore();
+      db.ratings.set('A', 1650);
+      expect((await queueMatch(db, 'A', 'oetonggil')).matched).toBeNull();
+      const r = await queueMatch(db, 'A', 'oetonggil', Math.random, {}, true);
+      expect(r.tier).toBe('hard');
+      const v = await getMatchView(db, 'A', r.matched!);
+      expect(v.bots?.[1 - v.seat]).toBe('hard');
+      // 대기열에서 빠져 다른 사람과 짝지어지지 않습니다
+      expect((await queueMatch(db, 'B', 'oetonggil')).matched).toBeNull();
+    });
+
+    it('AI 차례에는 서버에서 AI가 바로 두고, 끝까지 둘 수 있습니다 (3~4인 포함)', async () => {
+      for (const [game, options] of [['sudoku-duel', {}], ['one-two-three-poker', {}], ['oetonggil', {}], ['number-trick', { players: '3' }]] as const) {
+        const db = memStore();
+        db.seasonGames.set('A', 0);
+        const rng = mulberry32(7);
+        const { matched } = await queueMatch(db, 'A', game, rng, options);
+        let v = await getMatchView(db, 'A', matched!);
+        for (let i = 0; i < 400 && v.status === 'playing'; i++) {
+          expect(v.toAct).toContain(v.seat); // AI는 이미 두었고 내 차례만 남습니다
+          v = await playMove(db, 'A', matched!, v.legal[Math.floor(rng() * v.legal.length)]);
+        }
+        expect(v.status).toBe('over');
+        expect(v.result).not.toBeNull();
+      }
+    });
+
+    it('랭크전에서 45초 넘게 연락이 없으면 연결 끊김으로 집니다', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(T0);
+      const db = memStore();
+      await queueMatch(db, 'A', 'sudoku-duel');
+      const { matched } = await queueMatch(db, 'B', 'sudoku-duel');
+      await getMatchView(db, 'B', matched!); // 시계·연결 확인 시작
+      vi.setSystemTime(T0 + 30_000);
+      const v1 = await getMatchView(db, 'B', matched!);
+      expect(v1.status).toBe('playing');
+      expect(v1.away?.[0]).toBe(30_000); // A가 30초째 연락 없음
+      vi.setSystemTime(T0 + 46_000);
+      const v2 = await getMatchView(db, 'B', matched!);
+      expect(v2.status).toBe('over');
+      expect(v2.result).toEqual({ winner: 1, reason: 'disconnect' });
+    });
+
+    it('친선 방은 연결 끊김 판정을 하지 않습니다', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(T0);
+      const db = memStore();
+      const a = await createMatch(db, 'A', { game: 'sudoku-duel', first: 'me' });
+      await joinMatch(db, 'B', a.inviteCode!);
+      await startMatch(db, 'A', a.id);
+      vi.setSystemTime(T0 + 600_000);
+      expect((await getMatchView(db, 'B', a.id)).status).toBe('playing');
     });
   });
 });

@@ -478,6 +478,57 @@ h2.sec{font-size:20px;margin:28px 0 12px}
 .tut-board .game.ow{grid-template-columns:minmax(0,1fr)}
 .tut-board .ow-board-wrap{width:min(100%,440px)}
 
+/* 메모 그리기 (나만 보임) */
+.memo-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+.memo-tools button{min-height:38px;border-radius:10px;border:1px solid var(--line);background:var(--paper);padding:0 12px;font-weight:600}
+.memo-tools.on{position:sticky;top:6px;z-index:6;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:8px 10px;box-shadow:0 6px 18px -8px rgba(0,0,0,.35)}
+.memo-note{flex:1 1 100%;font-size:13px;color:var(--mute)}
+.memo-pens,.memo-acts{display:flex;flex-wrap:wrap;gap:6px}
+.memo-acts{margin-left:auto}
+.memo-tools .pen{display:inline-flex;align-items:center;gap:6px}
+.memo-tools .pen i{width:14px;height:14px;border-radius:50%;display:inline-block}
+.memo-tools .pen.on{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.memo-wrap{position:relative}
+.memo-canvas{position:absolute;top:0;left:0;pointer-events:none;z-index:5}
+.memo-canvas.drawing{pointer-events:auto;touch-action:none;cursor:crosshair;background:rgba(120,140,200,.06);outline:2px dashed var(--line);outline-offset:-2px;border-radius:8px}
+.memo-canvas.drawing.erase{cursor:cell}
+
+/* 랭크전: 시즌·배치·AI·순위표 탭·연결 끊김 */
+.ranked .season{margin:0 0 4px;font-size:13px;font-weight:700;letter-spacing:.4px;color:var(--gold)}
+.ranked .placement{margin:8px 0 0;font-size:14px;padding:8px 10px;border-radius:10px;background:rgba(216,180,106,.14);border:1px solid rgba(216,180,106,.45)}
+.bot-offer{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;font-size:14px}
+.bot-offer button{min-height:40px;border-radius:10px;border:1px solid currentColor;background:transparent;padding:0 14px;font-weight:700}
+.ladder-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px}
+.ladder-tabs button{min-height:36px;border-radius:999px;border:1px solid var(--line);background:var(--paper);padding:0 14px;font-weight:600;font-size:14px}
+.ladder-tabs button.on{background:var(--grad);color:#fff;border-color:transparent}
+.season-pick{min-height:36px;border-radius:10px;border:1px solid var(--line);background:var(--paper);color:var(--ink);padding:0 10px;margin:0 0 8px}
+.ladder-note{margin:0 0 8px;font-size:13px;color:var(--mute)}
+.away-note{margin:-6px 0 12px;padding:8px 12px;border-radius:10px;background:light-dark(#fff1ef,#3a1916);border:1px solid var(--red);font-weight:600}
+.away-note.quiet{background:none;border:0;padding:0 2px;font-weight:400;font-size:13px;color:var(--mute)}
+.tc-note{margin:-8px 0 14px;font-size:13px}
+.more-row{display:flex;flex-wrap:wrap;gap:16px;align-items:center}
+.memo-tools button.pri{background:var(--grad);color:#fff;border-color:transparent}
+
+/* 대국 보기 */
+.top nav button.on{background:rgba(255,255,255,.28);border-color:rgba(255,255,255,.6)}
+.history-head{margin-bottom:14px}
+.history-head .place{color:var(--band)}
+.history-head h1{margin:4px 0 6px}
+.history-filter{display:grid;gap:4px;margin-bottom:12px}
+.history-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.history-list li{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px 14px;align-items:center;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.history-list .res{display:inline-grid;place-items:center;min-width:48px;min-height:48px;border-radius:10px;background:var(--soft);font-size:15px}
+.history-list .res.win{background:var(--blue);color:#fff}.history-list .res.loss{background:var(--red);color:#fff}
+.h-main{display:grid;gap:1px}
+.h-main strong{font-size:16px}
+.h-main span{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.h-main small{color:var(--mute)}
+.h-acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.h-acts button{min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--paper);padding:0 12px;font-weight:600}
+.h-acts button.pri{background:var(--grad);color:#fff;border-color:transparent}
+@media (max-width:640px){.history-list li{grid-template-columns:auto minmax(0,1fr) auto}.h-acts{grid-column:1/-1}.h-acts button{flex:1}}
+.big-more{display:block;margin:14px auto 0;min-height:44px;padding:0 24px;border-radius:10px;border:1px solid var(--line);background:var(--paper);font-weight:600;color:var(--ink)}
+
 /* 운영 준비: 약관·개인정보처리방침, 신고·차단 */
 .site-foot{max-width:1100px;margin:40px auto 24px;padding:16px;border-top:1px solid var(--line);display:flex;gap:16px;flex-wrap:wrap;font-size:14px;color:var(--muted,#666)}
 .site-foot a{color:inherit}
