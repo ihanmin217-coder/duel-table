@@ -6,6 +6,8 @@ import { useOnlineMatch } from './useOnlineMatch.js';
 import { ReplayViewer } from '../Replay.js';
 import type { Seat } from '../../core/game.js';
 import { disablePush, enablePush, pushEnabled, pushSupported } from './notify.js';
+import { SafetyButton, TermsCheck } from './safety.js';
+import { TERMS_VERSION } from '../legal/operator.js';
 
 const gameOf = (id: string): GameEntry | undefined => GAMES.find((g) => g.id === id);
 
@@ -67,6 +69,7 @@ export function LoginPanel({ note }: { note?: string }) {
   const [nickname, setNickname] = useState('');
   const [nickOk, setNickOk] = useState(false);
   const [age, setAge] = useState(false);
+  const [terms, setTerms] = useState(false);
   const [msg, setMsg] = useState('');
   const [done, setDone] = useState('');
   const [busy, setBusy] = useState(false);
@@ -91,10 +94,11 @@ export function LoginPanel({ note }: { note?: string }) {
         if (pw !== pw2) return setMsg('비밀번호 확인이 맞지 않습니다.');
         if (!nickOk) return setMsg('닉네임을 확인해 주세요.');
         if (!age) return setMsg('만 14세 이상만 가입할 수 있습니다.');
+        if (!terms) return setMsg('이용약관과 개인정보 수집·이용에 동의해 주세요.');
         const { data, error } = await supabase.auth.signUp({
           email,
           password: pw,
-          options: { data: { nickname: nickname.trim(), age_confirmed: true }, emailRedirectTo: location.origin + location.pathname },
+          options: { data: { nickname: nickname.trim(), age_confirmed: true, terms_version: TERMS_VERSION }, emailRedirectTo: location.origin + location.pathname },
         });
         if (error) return setMsg(authMessage(error));
         // 이미 가입된 이메일이면 Supabase는 신원 정보가 빈 사용자를 돌려줍니다
@@ -153,8 +157,9 @@ export function LoginPanel({ note }: { note?: string }) {
             <NicknameField value={nickname} onChange={setNickname} onStatus={setNickOk} />
             <label className="check">
               <input type="checkbox" checked={age} onChange={(e) => setAge(e.target.checked)} />
-              만 14세 이상입니다
+              (필수) 만 14세 이상입니다
             </label>
+            <TermsCheck checked={terms} onChange={setTerms} />
           </>
         )}
         <p className="msg" role="status">{msg}</p>
@@ -206,10 +211,11 @@ export function ProfileSetup({ userId, onDone }: { userId: string; onDone: () =>
   const [nickname, setNickname] = useState('');
   const [nickOk, setNickOk] = useState(false);
   const [age, setAge] = useState(false);
+  const [terms, setTerms] = useState(false);
   const [msg, setMsg] = useState('');
 
   const save = async () => {
-    const { error } = await supabase.from('profiles').insert({ id: userId, nickname: nickname.trim(), age_confirmed_at: new Date().toISOString() });
+    const { error } = await supabase.from('profiles').insert({ id: userId, nickname: nickname.trim(), age_confirmed_at: new Date().toISOString(), terms_version: TERMS_VERSION, terms_agreed_at: new Date().toISOString() });
     if (error) return setMsg(error.code === '23505' ? '이미 쓰고 있는 닉네임입니다.' : '저장하지 못했습니다. 잠시 후 다시 시도해 주세요.');
     onDone();
   };
@@ -218,16 +224,17 @@ export function ProfileSetup({ userId, onDone }: { userId: string; onDone: () =>
     <section className="login">
       <h1>처음 오셨네요</h1>
       <p className="sub">대국에서 상대에게 보일 닉네임을 정해 주세요.</p>
-      <form className="form" onSubmit={(e) => { e.preventDefault(); if (nickOk && age) save(); }}>
+      <form className="form" onSubmit={(e) => { e.preventDefault(); if (nickOk && age && terms) save(); }}>
         <NicknameField value={nickname} onChange={setNickname} onStatus={setNickOk} />
         <label className="check">
           <input type="checkbox" checked={age} onChange={(e) => setAge(e.target.checked)} />
-          만 14세 이상입니다
+          (필수) 만 14세 이상입니다
         </label>
+        <TermsCheck checked={terms} onChange={setTerms} />
         <p className="msg" role="status">{msg}</p>
         <div className="acts">
           <button className="link" type="button" onClick={() => supabase.auth.signOut()}>로그아웃</button>
-          <button className="pri" disabled={!nickOk || !age}>시작하기</button>
+          <button className="pri" disabled={!nickOk || !age || !terms}>시작하기</button>
         </div>
       </form>
     </section>
@@ -325,6 +332,7 @@ export function OnlineRoom({ id, onHome, onLobby, userId }: { id: string; onHome
               <span className="dot" />
               <span className="nm">{nm ?? '빈 자리 · 기다리는 중…'}</span>
               {nm && <small>{p === mv.seat ? '나' : many ? `${p + 1}번 자리` : '상대'}{p === 0 ? ' · 방장' : ''}</small>}
+              {nm && p !== mv.seat && <SafetyButton matchId={mv.id} seat={p} name={nm} host={mv.host} />}
             </li>
           ))}
         </ul>
@@ -376,6 +384,7 @@ export function OnlineRoom({ id, onHome, onLobby, userId }: { id: string; onHome
           </span>
         )}
         <small className="tc">{timeLabel(mv.timeControl, mv.game)}</small>
+        {mv.names.map((nm, p) => (nm && p !== mv.seat ? <SafetyButton key={p} matchId={mv.id} seat={p} name={nm} label={many ? `${nm} 신고·차단` : undefined} /> : null))}
         <OppVacation mv={mv} />
         {many && (mv.result?.reason === 'resign' || mv.result?.reason === 'timeout') && loser !== undefined && (
           <span className="status">{loser === mv.seat ? (mv.result.reason === 'resign' ? '기권했습니다' : '시간이 다 되어 꼴찌가 되었습니다') : `${mv.names[loser]} 님이 ${mv.result.reason === 'resign' ? '기권해' : '시간을 넘겨'} 대국이 끝났습니다`}</span>

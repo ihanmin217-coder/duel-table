@@ -6,6 +6,9 @@ import { SEAT_COLORS, useLocalMatch, type MatchSetup, type SeatKind } from './ma
 import { api, ApiError, supabase, useAuth, type Profile } from './online/client.js';
 import { ReplayViewer } from './Replay.js';
 import { Tutorial } from './tutorial/Tutorial.js';
+import { LegalPage, type LegalDoc } from './legal/Legal.js';
+import { TERMS_VERSION } from './legal/operator.js';
+import { SafetySettings, TermsConsentPanel } from './online/safety.js';
 import { ASYNC_GAMES, ASYNC_TIME_OPTIONS, LIVE_TIME_OPTIONS, TIME_PRESETS } from '../server/service.js';
 import { CodeEntry, Crumbs, LoginPanel, MyMatches, NewPasswordPanel, OnlineRoom, OpenRooms, ProfileSetup, RankedPanel, RecentMatches, SettingsPanel, timeLabel } from './online/screens.js';
 
@@ -16,7 +19,8 @@ type Screen =
   | { kind: 'login'; then: Screen }
   | { kind: 'room'; id: string }
   | { kind: 'settings' }
-  | { kind: 'tutorial'; game: GameEntry };
+  | { kind: 'tutorial'; game: GameEntry }
+  | { kind: 'legal'; doc: LegalDoc };
 
 export interface OnlineStart {
   game: GameEntry;
@@ -26,14 +30,17 @@ export interface OnlineStart {
   time: string;
 }
 
-/** 주소창: ?m=방. 새로고침해도 같은 방으로 돌아옵니다 */
+/** 주소창: ?m=방, ?page=terms|privacy. 새로고침해도 같은 화면으로 돌아옵니다 */
 function fromUrl(): Screen {
-  const m = new URLSearchParams(location.search).get('m');
+  const q = new URLSearchParams(location.search);
+  const m = q.get('m');
+  const page = q.get('page');
+  if (page === 'terms' || page === 'privacy') return { kind: 'legal', doc: page };
   return m ? { kind: 'room', id: m } : { kind: 'home' };
 }
 
 function toUrl(s: Screen) {
-  const q = s.kind === 'room' ? `?m=${s.id}` : '';
+  const q = s.kind === 'room' ? `?m=${s.id}` : s.kind === 'legal' ? `?page=${s.doc}` : '';
   if (location.search !== q) history.replaceState(null, '', `${location.pathname}${q}${location.hash}`);
 }
 
@@ -66,7 +73,9 @@ export function App() {
   let body: React.ReactNode;
   if (!auth.ready && needsLogin) body = <p className="sub">불러오는 중입니다…</p>;
   else if (auth.recovery && auth.session) body = <NewPasswordPanel onDone={() => { auth.endRecovery(); home(); }} />;
+  else if (screen.kind === 'legal') body = <LegalPage doc={screen.doc} onSwitch={(doc) => setScreen({ kind: 'legal', doc })} />;
   else if (auth.session && !auth.profile && auth.ready) body = <ProfileSetup userId={auth.session.user.id} onDone={auth.reloadProfile} />;
+  else if (auth.profile && auth.profile.terms_version !== TERMS_VERSION) body = <TermsConsentPanel onDone={auth.reloadProfile} />;
   else if (needsLogin && !auth.session) body = <LoginPanel note="이 방에 들어가려면 로그인해 주세요." />;
   else if (screen.kind === 'login') body = <LoginPanel note="온라인 대국은 로그인한 뒤에 할 수 있습니다." />;
   else if (screen.kind === 'home')
@@ -103,7 +112,12 @@ export function App() {
       />
     );
   } else if (screen.kind === 'settings')
-    body = auth.profile ? <SettingsPanel profile={auth.profile} onLogout={() => { supabase.auth.signOut(); home(); }} /> : <p className="sub">로그인이 필요합니다.</p>;
+    body = auth.profile ? (
+      <>
+        <SettingsPanel profile={auth.profile} onLogout={() => { supabase.auth.signOut(); home(); }} />
+        <section className="settings"><SafetySettings profile={auth.profile} onWithdrawn={home} /></section>
+      </>
+    ) : <p className="sub">로그인이 필요합니다.</p>;
   else body = <OnlineRoom key={screen.id} id={screen.id} onHome={home} onLobby={(game) => setScreen({ kind: 'setup', game })} userId={auth.session?.user.id} />;
 
   return (
@@ -133,6 +147,11 @@ export function App() {
         </div>
       </header>
       <main>{body}</main>
+      <footer className="site-foot">
+        <span>룰-하우스</span>
+        <a href="?page=terms" onClick={(e) => { e.preventDefault(); setScreen({ kind: 'legal', doc: 'terms' }); }}>이용약관</a>
+        <a href="?page=privacy" onClick={(e) => { e.preventDefault(); setScreen({ kind: 'legal', doc: 'privacy' }); }}><strong>개인정보처리방침</strong></a>
+      </footer>
       {rules && <RulesDialog name={rules.game.name} book={rules.game.rules} initial={rules.tab} onClose={() => setRules(null)} />}
     </>
   );
