@@ -7,7 +7,7 @@ import { api, ApiError, supabase, useAuth, type Profile } from './online/client.
 import { ReplayViewer } from './Replay.js';
 import { Tutorial } from './tutorial/Tutorial.js';
 import { ASYNC_GAMES, ASYNC_TIME_OPTIONS, LIVE_TIME_OPTIONS, TIME_PRESETS } from '../server/service.js';
-import { CodeEntry, LoginPanel, MyMatches, NewPasswordPanel, OnlineRoom, OpenRooms, ProfileSetup, RankedPanel, RecentMatches, SettingsPanel, timeLabel } from './online/screens.js';
+import { CodeEntry, Crumbs, LoginPanel, MyMatches, NewPasswordPanel, OnlineRoom, OpenRooms, ProfileSetup, RankedPanel, RecentMatches, SettingsPanel, timeLabel } from './online/screens.js';
 
 type Screen =
   | { kind: 'home' }
@@ -104,14 +104,14 @@ export function App() {
     );
   } else if (screen.kind === 'settings')
     body = auth.profile ? <SettingsPanel profile={auth.profile} onLogout={() => { supabase.auth.signOut(); home(); }} /> : <p className="sub">로그인이 필요합니다.</p>;
-  else body = <OnlineRoom key={screen.id} id={screen.id} onHome={home} userId={auth.session?.user.id} />;
+  else body = <OnlineRoom key={screen.id} id={screen.id} onHome={home} onLobby={(game) => setScreen({ kind: 'setup', game })} userId={auth.session?.user.id} />;
 
   return (
     <>
       <header className="top">
         <div className="bar">
           <button className="brand" onClick={home}>
-            duel-table
+            룰-하우스
           </button>
           <nav>
             {playing && (
@@ -160,19 +160,25 @@ function Home({
 }: { profile: Profile | null; onLogin: () => void; onOpen: (id: string) => void; onPick: (g: GameEntry) => void }) {
   return (
     <section className="home">
-      <h1>메인 홀</h1>
-      <CodeEntry loggedIn={!!profile} onLogin={onLogin} onJoined={onOpen} />
+      <header className="home-hero">
+        <div className="hero-text">
+          <p className="place">메인 홀</p>
+          <h1>어떤 게임을 할까요?</h1>
+          <p className="lead">게임을 고르면 그 게임의 로비로 갑니다. 친구에게 받은 방 코드가 있으면 바로 대기실로 들어가세요.</p>
+        </div>
+        <CodeEntry loggedIn={!!profile} onLogin={onLogin} onJoined={onOpen} />
+      </header>
       {profile && <MyMatches profile={profile} onOpen={onOpen} />}
       {profile && <RecentMatches profile={profile} onOpen={onOpen} />}
-      <h2 className="sec">어떤 게임을 할까요?</h2>
+      <h2 className="sec">게임 목록</h2>
       <div className="cards">
         {GAMES.map((g) => (
-          <article key={g.id} className="game-card">
-            <Tags tags={g.tags} />
-            <h2>{g.name}</h2>
+          <article key={g.id} className="game-card" data-game={g.id}>
             <p className="meta">
               {g.players} · {g.length}
             </p>
+            <h2>{g.name}</h2>
+            <Tags tags={g.tags} />
             <p>{g.tagline}</p>
             <div className="acts">
               <button className="pri" onClick={() => onPick(g)}>
@@ -236,11 +242,16 @@ function GameLobby({
   const firstChoices = [...who.map((label, i) => ({ value: String(i), label })), { value: 'R', label: '무작위' }];
 
   return (
-    <section className="lobby-page">
+    <section className="lobby-page" data-game={game.id}>
+      <Crumbs items={[{ label: '메인 홀', onClick: onCancel }, { label: `${game.name} 로비` }]} />
       <header className="lobby-head">
+        <p className="place">게임 로비 · {game.players} · {game.length}</p>
+        <h1>{game.name}</h1>
         <Tags tags={game.tags} />
-        <h1>{game.name} 로비</h1>
         <p className="sub">{game.tagline}</p>
+        <div className="art" aria-hidden="true">
+          <game.Art />
+        </div>
         <div className="rules-row">
           <button className="pri" onClick={onTutorial}>튜토리얼</button>
           <button onClick={() => onRules('cards')}>규칙 카드</button>

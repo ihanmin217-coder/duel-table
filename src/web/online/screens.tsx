@@ -234,6 +234,21 @@ export function ProfileSetup({ userId, onDone }: { userId: string; onDone: () =>
   );
 }
 
+/** 화면 위치 표시: 메인 홀 › 게임 로비 › 대기실 */
+export function Crumbs({ items }: { items: { label: string; onClick?: () => void }[] }) {
+  return (
+    <nav className="crumbs" aria-label="현재 위치">
+      <ol>
+        {items.map((it, i) => (
+          <li key={i}>
+            {it.onClick && i < items.length - 1 ? <button onClick={it.onClick}>{it.label}</button> : <span aria-current={i === items.length - 1 ? 'page' : undefined}>{it.label}</span>}
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
 /** 메인 홀: 방 코드를 입력해 대기실로 들어갑니다 */
 export function CodeEntry({ loggedIn, onLogin, onJoined }: { loggedIn: boolean; onLogin: () => void; onJoined: (id: string) => void }) {
   const [code, setCode] = useState('');
@@ -275,7 +290,7 @@ export function CodeEntry({ loggedIn, onLogin, onJoined }: { loggedIn: boolean; 
 }
 
 /** 온라인 대국 방: 시작 전에는 대기실(방 코드, 참가자, 방장의 시작 버튼), 시작하면 게임 화면 */
-export function OnlineRoom({ id, onHome, userId }: { id: string; onHome: () => void; userId?: string }) {
+export function OnlineRoom({ id, onHome, onLobby, userId }: { id: string; onHome: () => void; onLobby?: (game: GameEntry) => void; userId?: string }) {
   const { mv, match, error, resign, start, leave, busy, refresh } = useOnlineMatch(id);
   const [sure, setSure] = useState(false);
   const [frames, setFrames] = useState<unknown[] | null>(null);
@@ -289,12 +304,20 @@ export function OnlineRoom({ id, onHome, userId }: { id: string; onHome: () => v
     const full = mv.names.every((x) => x !== null);
     const many = mv.names.length > 2;
     return (
-      <section className="lobby">
-        <p className="eyebrow">대기실 · {game.name} · {mv.isPublic ? '공개 방' : '비공개 방'} · {timeLabel(mv.timeControl, mv.game)}</p>
-        <div className="room-code">
-          <span>방 코드</span>
-          <strong>{mv.inviteCode}</strong>
-        </div>
+      <section className="room-wait" data-game={game.id}>
+        <Crumbs items={[{ label: '메인 홀', onClick: onHome }, ...(onLobby ? [{ label: `${game.name} 로비`, onClick: () => onLobby(game) }] : []), { label: '대기실' }]} />
+        <div className="room-ticket">
+          <div className="room-code">
+            <p className="place">대기실 · {game.name}</p>
+            <span>방 코드</span>
+            <strong>{mv.inviteCode}</strong>
+            <ul className="room-facts">
+              <li>{mv.isPublic ? '공개 방' : '비공개 방'}</li>
+              <li>{timeLabel(mv.timeControl, mv.game)}</li>
+              <li>{mv.names.filter(Boolean).length} / {mv.names.length}명</li>
+            </ul>
+          </div>
+          <div className="room-body">
         <p className="sub">{!mv.host ? '방장이 시작하면 대국이 시작됩니다.' : mv.isPublic ? '로비의 방 목록에 올라가 있습니다. 친구에게 방 코드를 알려 줘도 됩니다.' : '친구에게 방 코드를 알려 주세요. 친구가 메인 홀에서 코드를 입력하면 이 방에 들어옵니다.'}</p>
         <ul className="players">
           {mv.names.map((nm, p) => (
@@ -314,6 +337,8 @@ export function OnlineRoom({ id, onHome, userId }: { id: string; onHome: () => v
           )}
         </div>
         {error && <p className="msg">{error}</p>}
+          </div>
+        </div>
       </section>
     );
   }
@@ -594,7 +619,7 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
     <section className="ranked">
       <div className="queue-box">
         <h2>랜덤 매칭</h2>
-        <p className="sub">{rankedOpts.length ? '같은 인원을 기다리는 사람이 모이면 바로 대국합니다.' : '같은 게임을 기다리는 사람과 바로 대국합니다.'} 결과는 레이팅에 반영됩니다. 선은 무작위{game.options.length > rankedOpts.length ? ', 설정은 기본값' : ''}이고 시간은 {timeLabel(TIME_PRESETS[rankedTime(game.id)], game.id)}입니다.</p>
+        <p className="sub">{rankedOpts.length ? '같은 인원을 기다리는 사람이 모이면 바로 대국합니다.' : '같은 게임을 기다리는 사람과 바로 대국합니다.'} 결과는 레이팅에 반영됩니다. 선은 {game.id === 'one-two-three-poker' ? '레이팅이 높은 사람(같으면 무작위)' : '무작위'}{game.options.length > rankedOpts.length ? ', 설정은 기본값' : ''}이고 시간은 {timeLabel(TIME_PRESETS[rankedTime(game.id)], game.id)}입니다.</p>
         {rankedOpts.map((o) => (
           <div key={o.key} className="opt" role="radiogroup" aria-label={o.label}>
             {o.choices.map((c) => (

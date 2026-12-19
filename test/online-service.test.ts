@@ -4,13 +4,16 @@ import { advanceClock, createMatch, replayMatch, joinMatch, getMatchView, leaveM
 import { mulberry32 } from '../src/core/game.js';
 
 /** 메모리 저장소: 서버 함수의 Supabase 저장소와 같은 약속을 지킵니다 */
-function memStore(): Store & { moves: Map<string, RecordedMove<unknown>[]> } {
+function memStore(): Store & { moves: Map<string, RecordedMove<unknown>[]>; ratings: Map<string, number>; raw: (id: string) => MatchRow } {
   const matches = new Map<string, MatchRow>();
+  const ratings = new Map<string, number>(); // 게임 구분 없이 사용자별 레이팅 (기본 1500)
   const moves = new Map<string, RecordedMove<unknown>[]>();
   const queue: { user: string; game: string; size: number }[] = [];
   let n = 0;
   return {
     moves,
+    ratings,
+    raw: (id) => matches.get(id)!,
     async getMatch(id) { return structuredClone(matches.get(id) ?? null); },
     async getMatchByCode(code) { return structuredClone([...matches.values()].find((m) => m.invite_code === code) ?? null); },
     async insertMatch(row) {
@@ -36,7 +39,7 @@ function memStore(): Store & { moves: Map<string, RecordedMove<unknown>[]> } {
     },
     async nicknames(ids) { return Object.fromEntries(ids.map((i) => [i, `닉-${i}`])); },
     // DB의 try_pair와 같은 약속: 방금 짝지어진 대국이 있으면 그것, 기다리는 사람이 있으면 새 랭크전, 없으면 대기
-    async tryPair(game, user, config, seed, time, size) {
+    async tryPair(game, user, config, seed, time, size, ratingFirst) {
       const mine = [...matches.values()].find((m) => m.ranked && m.status === 'playing' && m.game === game && [m.seat0, m.seat1, m.seat2, m.seat3].includes(user));
       if (mine) return mine.id;
       const others = queue.filter((q) => q.game === game && q.size === size && q.user !== user);
@@ -45,6 +48,7 @@ function memStore(): Store & { moves: Map<string, RecordedMove<unknown>[]> } {
         return null;
       }
       const ppl = [...others.slice(0, size - 1).map((q) => q.user), user];
+      if (ratingFirst) ppl.sort((x, y) => (ratings.get(y) ?? 1500) - (ratings.get(x) ?? 1500));
       queue.splice(0, queue.length, ...queue.filter((q) => !ppl.includes(q.user)));
       const id = `m${++n}`;
       const seats = size > 2 ? { seat2: ppl[2] ?? null, seat3: ppl[3] ?? null, seats: size } : {};
@@ -168,6 +172,23 @@ describe('온라인 대국 서비스', () => {
     expect(await err(queueMatch(db, 'A', 'nope'))).toBe('game');
   });
 
+  it('포커 랭크전은 레이팅이 높은 사람이 선입니다 (친구 방·다른 게임은 무작위 그대로)', async () => {
+    const db = memStore();
+    db.ratings.set('B', 1620);
+    db.ratings.set('A', 1480);
+    // 무작위가 늘 1번 좌석을 고르게 해도 포커 랭크전은 0번(레이팅 높은 B)이 선
+    const hi = () => 0.99;
+    await queueMatch(db, 'A', 'one-two-three-poker', hi);
+    const { matched } = await queueMatch(db, 'B', 'one-two-three-poker', hi);
+    const m = db.raw(matched!);
+    expect(m.seat0).toBe('B');
+    expect((m.config as { first: number }).first).toBe(0);
+    // 스도쿠 랭크전은 선 무작위
+    await queueMatch(db, 'A', 'sudoku-duel', hi);
+    const s = await queueMatch(db, 'B', 'sudoku-duel', hi);
+    expect((db.raw(s.matched!).config as { first: number }).first).toBe(1);
+  });
+
   describe('넘버 트릭 (3~4인)', () => {
     it('네 자리가 모두 차야 시작하고, 끝까지 두면 순위가 저장됩니다', async () => {
       const db = memStore();
@@ -226,6 +247,33 @@ describe('온라인 대국 서비스', () => {
       vi.setSystemTime(T + 31_000);
       const v = await getMatchView(db, 'C', a.id);
       expect(v.result).toMatchObject({ reason: 'timeout', places: [3, 1, 1] });
+      vi.useRealTimers();
+    });
+
+    it('DB의 1분 확인 작업이 쓸 시간 초과 결과(점수 순)를 수마다 미리 적어 둡니다', async () => {
+      const db = memStore();
+      const a = await createMatch(db, 'A', { game: 'number-trick', first: 'me', options: { players: '3' }, time: 'm30' });
+      await joinMatch(db, 'B', a.inviteCode!);
+      await joinMatch(db, 'C', a.inviteCode!);
+      let v = await startMatch(db, 'A', a.id);
+      expect(db.raw(a.id).timeout_results).toHaveLength(3);
+      // 점수가 갈릴 때까지 몇 트릭 둡니다
+      const users = ['A', 'B', 'C'];
+      for (let i = 0; i < 15 && v.status === 'playing'; i++) {
+        const who = users[v.toAct[0]];
+        const me = await getMatchView(db, who, a.id);
+        v = await playMove(db, who, a.id, me.legal[0]);
+      }
+      const m = db.raw(a.id);
+      const loser = v.toAct[0];
+      const pre = m.timeout_results![loser];
+      expect(pre.places![loser]).toBe(3);
+      expect(pre.reason).toBe('timeout');
+      // 접속한 사람이 알아차렸을 때의 서버 판정과 똑같은 결과
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() + 31_000);
+      const after = await getMatchView(db, users[(loser + 1) % 3], a.id);
+      expect(after.result).toEqual(pre);
       vi.useRealTimers();
     });
 

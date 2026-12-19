@@ -58,6 +58,8 @@ export const rankedTime = (game: string): string => RANKED_TIME_BY_GAME[game] ??
 export const RANKED_OPTIONS: Record<string, (o: Record<string, string>) => Record<string, string>> = {
   'number-trick': (o) => ({ players: o.players === '3' ? '3' : '4' }),
 };
+/** 랭크전에서 레이팅이 높은 사람이 첫 판 선을 잡는 게임 (사용자 결정 2026-12-19). 같으면 무작위 */
+export const RATING_FIRST_GAMES = ['one-two-three-poker'];
 /** 비동기 대국을 열 수 있는 게임. 포커는 한 판에 행동이 많아 실시간만 엽니다 (기획서 제안) */
 export const ASYNC_GAMES = ['sudoku-duel'];
 
@@ -153,6 +155,11 @@ export interface MatchRow {
   deadline1: string | null;
   deadline2?: string | null;
   deadline3?: string | null;
+  /**
+   * 3인 이상 대국: 좌석별로 "지금 그 사람이 시간을 넘기면 나올 결과".
+   * 아무도 접속해 있지 않을 때 DB의 1분 확인 작업이 서버 판정과 같은 결과를 쓰도록 수마다 미리 계산해 둡니다.
+   */
+  timeout_results?: GameResult[] | null;
   result: GameResult | null;
   move_count: number;
   created_by: string;
@@ -162,7 +169,7 @@ export interface MatchRow {
 export interface Store {
   getMatch(id: string): Promise<MatchRow | null>;
   getMatchByCode(code: string): Promise<MatchRow | null>;
-  insertMatch(row: Omit<MatchRow, 'id' | 'result' | 'move_count' | 'ranked' | 'rating_change' | 'clock' | 'deadline0' | 'deadline1' | 'deadline2' | 'deadline3'>): Promise<MatchRow>;
+  insertMatch(row: Omit<MatchRow, 'id' | 'result' | 'move_count' | 'ranked' | 'rating_change' | 'clock' | 'deadline0' | 'deadline1' | 'deadline2' | 'deadline3' | 'timeout_results'>): Promise<MatchRow>;
   /** 빈 자리에 앉힙니다. 이미 차 있으면 false */
   takeSeat(id: string, seat: Seat, user: string): Promise<boolean>;
   updateMatch(id: string, patch: Partial<MatchRow>): Promise<void>;
@@ -170,8 +177,11 @@ export interface Store {
   /** n번째 수를 저장합니다. 같은 n이 이미 있으면(동시에 둔 경우) false */
   insertMove(id: string, n: number, seat: Seat, move: unknown): Promise<boolean>;
   nicknames(ids: string[]): Promise<Record<string, string>>;
-  /** 같은 게임·인원을 기다리는 사람이 size-1명 있으면 바로 랭크전을 만들어 id를 돌려주고, 없으면 대기열에 넣고 null */
-  tryPair(game: string, user: string, config: unknown, seed: number, time: TimeControl, size: number): Promise<string | null>;
+  /**
+   * 같은 게임·인원을 기다리는 사람이 size-1명 있으면 바로 랭크전을 만들어 id를 돌려주고, 없으면 대기열에 넣고 null.
+   * ratingFirst이면 레이팅이 높은 사람부터 0번 좌석에 앉힙니다 (같으면 무작위)
+   */
+  tryPair(game: string, user: string, config: unknown, seed: number, time: TimeControl, size: number, ratingFirst: boolean): Promise<string | null>;
   unqueue(user: string): Promise<void>;
 }
 
@@ -234,6 +244,14 @@ function forfeit(g: GameSpec, state: unknown, loser: Seat, seats: number, reason
   if (seats === 2) return { winner: loser === 0 ? 1 : 0, reason };
   if (g.forfeit) return g.forfeit(state, loser, reason);
   return { winner: null, reason, places: Array.from({ length: seats }, (_, p) => (p === loser ? seats : 1)) };
+}
+
+/** 시계를 넘기고, 3인 이상이면 좌석별 시간 초과 결과도 함께 적어 둡니다 */
+function clockPatch(g: GameSpec, m: MatchRow, state: unknown, clock: Clock | null, mover: Seat | null, now: number): Partial<MatchRow> {
+  const n = m.seats ?? 2;
+  const patch: Partial<MatchRow> = withForcedLimit(g, state, advanceClock(m.time_control, clock, g.def.toAct(state), mover, now, n), now);
+  if (n > 2) patch.timeout_results = m.time_control.kind === 'none' ? null : Array.from({ length: n }, (_, p) => forfeit(g, state, p as Seat, n, 'timeout'));
+  return patch;
 }
 
 export async function createMatch(
@@ -304,7 +322,7 @@ export async function startMatch(db: Store, user: string, id: string): Promise<M
 async function begin(db: Store, user: string, m: MatchRow): Promise<MatchView> {
   const g = spec(m.game);
   const state = replay(g.def, m.config, m.seed, []);
-  await db.updateMatch(m.id, { status: 'playing', invite_code: null, ...advanceClock(m.time_control, null, g.def.toAct(state), null, Date.now(), m.seats ?? 2) });
+  await db.updateMatch(m.id, { status: 'playing', invite_code: null, ...clockPatch(g, m, state, null, null, Date.now()) });
   return getMatchView(db, user, m.id);
 }
 
@@ -334,7 +352,7 @@ async function load(db: Store, user: string, id: string, now = Date.now()) {
   if (m.status === 'playing') {
     // 랜덤 매칭으로 바로 만들어진 대국은 처음 열 때 시계를 겁니다
     if (!m.clock && m.time_control.kind !== 'none') {
-      const patch = advanceClock(m.time_control, null, g.def.toAct(state), null, now, m.seats ?? 2);
+      const patch = clockPatch(g, m, state, null, null, now);
       await db.updateMatch(id, patch);
       m = { ...m, ...patch };
     }
@@ -400,10 +418,7 @@ export async function playMove(db: Store, user: string, id: string, move: unknow
     const result = g.def.result(r.state);
     const patch: Partial<MatchRow> = { move_count: moves.length + 1 };
     if (result) Object.assign(patch, { status: 'over', result, ...noDeadlines(m.seats ?? 2) });
-    else {
-      const now = Date.now();
-      Object.assign(patch, withForcedLimit(g, r.state, advanceClock(m.time_control, m.clock, g.def.toAct(r.state), seat, now, m.seats ?? 2), now));
-    }
+    else Object.assign(patch, clockPatch(g, m, r.state, m.clock, seat, Date.now()));
     await db.updateMatch(id, patch);
     // 랭크전이 끝났으면 DB가 계산한 점수 변화를 다시 읽어 옵니다
     const after = result && m.ranked ? (await db.getMatch(id)) ?? { ...m, ...patch } : { ...m, ...patch };
@@ -425,15 +440,17 @@ export async function resign(db: Store, user: string, id: string): Promise<Match
 /**
  * 랜덤 매칭: 같은 게임을 기다리는 사람과 바로 랭크전을 시작합니다.
  * 상대가 없으면 대기열에 남고, 화면이 몇 초마다 다시 불러 기다리는 중임을 알립니다.
- * 랭크전은 기본 설정(선 무작위)으로만 합니다.
+ * 랭크전은 기본 설정으로만 합니다. 선은 무작위이고, RATING_FIRST_GAMES(포커)는 레이팅이 높은 사람이 선입니다.
  */
 export async function queueMatch(db: Store, user: string, game: string, rand: () => number = Math.random, options: Record<string, string> = {}): Promise<{ matched: string | null }> {
   const g = spec(game);
   // 랭크전은 인원(players) 말고는 기본 설정입니다
   const opts = RANKED_OPTIONS[game]?.(options) ?? {};
   const size = seatCount(g, g.makeConfig(0, opts));
-  const first = Math.floor(rand() * size) as Seat;
-  const matched = await db.tryPair(game, user, g.makeConfig(first, opts), Math.floor(rand() * 2 ** 31), TIME_PRESETS[rankedTime(game)], size);
+  const ratingFirst = RATING_FIRST_GAMES.includes(game);
+  // 레이팅 순으로 앉히는 게임은 0번 좌석(레이팅이 높은 사람)이 선입니다
+  const first = ratingFirst ? 0 : (Math.floor(rand() * size) as Seat);
+  const matched = await db.tryPair(game, user, g.makeConfig(first, opts), Math.floor(rand() * 2 ** 31), TIME_PRESETS[rankedTime(game)], size, ratingFirst);
   return { matched };
 }
 

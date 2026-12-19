@@ -934,6 +934,7 @@ var rankedTime = (game) => RANKED_TIME_BY_GAME[game] ?? RANKED_TIME;
 var RANKED_OPTIONS = {
   "number-trick": (o) => ({ players: o.players === "3" ? "3" : "4" })
 };
+var RATING_FIRST_GAMES = ["one-two-three-poker"];
 var ASYNC_GAMES = ["sudoku-duel"];
 function limitMs(tc, clock, seat) {
   if (tc.kind === "move") return tc.sec * 1e3;
@@ -1009,6 +1010,12 @@ function forfeit(g, state, loser, seats, reason) {
   if (g.forfeit) return g.forfeit(state, loser, reason);
   return { winner: null, reason, places: Array.from({ length: seats }, (_, p) => p === loser ? seats : 1) };
 }
+function clockPatch(g, m, state, clock, mover, now) {
+  const n = m.seats ?? 2;
+  const patch = withForcedLimit(g, state, advanceClock(m.time_control, clock, g.def.toAct(state), mover, now, n), now);
+  if (n > 2) patch.timeout_results = m.time_control.kind === "none" ? null : Array.from({ length: n }, (_, p) => forfeit(g, state, p, n, "timeout"));
+  return patch;
+}
 async function createMatch(db, user, input, rand = Math.random) {
   const g = spec(input.game);
   const seats = seatCount(g, g.makeConfig(0, input.options ?? {}));
@@ -1066,7 +1073,7 @@ async function startMatch(db, user, id) {
 async function begin(db, user, m) {
   const g = spec(m.game);
   const state = replay(g.def, m.config, m.seed, []);
-  await db.updateMatch(m.id, { status: "playing", invite_code: null, ...advanceClock(m.time_control, null, g.def.toAct(state), null, Date.now(), m.seats ?? 2) });
+  await db.updateMatch(m.id, { status: "playing", invite_code: null, ...clockPatch(g, m, state, null, null, Date.now()) });
   return getMatchView(db, user, m.id);
 }
 async function leaveMatch(db, user, id) {
@@ -1092,7 +1099,7 @@ async function load(db, user, id, now = Date.now()) {
   const state = replay(g.def, m.config, m.seed, moves);
   if (m.status === "playing") {
     if (!m.clock && m.time_control.kind !== "none") {
-      const patch = advanceClock(m.time_control, null, g.def.toAct(state), null, now, m.seats ?? 2);
+      const patch = clockPatch(g, m, state, null, null, now);
       await db.updateMatch(id, patch);
       m = { ...m, ...patch };
     }
@@ -1151,10 +1158,7 @@ async function playMove(db, user, id, move) {
     const result = g.def.result(r.state);
     const patch = { move_count: moves.length + 1 };
     if (result) Object.assign(patch, { status: "over", result, ...noDeadlines(m.seats ?? 2) });
-    else {
-      const now = Date.now();
-      Object.assign(patch, withForcedLimit(g, r.state, advanceClock(m.time_control, m.clock, g.def.toAct(r.state), seat, now, m.seats ?? 2), now));
-    }
+    else Object.assign(patch, clockPatch(g, m, r.state, m.clock, seat, Date.now()));
     await db.updateMatch(id, patch);
     const after = result && m.ranked ? await db.getMatch(id) ?? { ...m, ...patch } : { ...m, ...patch };
     return toView(db, after, seat, g.def, r.state, moves.length + 1);
@@ -1173,8 +1177,9 @@ async function queueMatch(db, user, game, rand = Math.random, options = {}) {
   const g = spec(game);
   const opts = RANKED_OPTIONS[game]?.(options) ?? {};
   const size = seatCount(g, g.makeConfig(0, opts));
-  const first = Math.floor(rand() * size);
-  const matched = await db.tryPair(game, user, g.makeConfig(first, opts), Math.floor(rand() * 2 ** 31), TIME_PRESETS[rankedTime(game)], size);
+  const ratingFirst = RATING_FIRST_GAMES.includes(game);
+  const first = ratingFirst ? 0 : Math.floor(rand() * size);
+  const matched = await db.tryPair(game, user, g.makeConfig(first, opts), Math.floor(rand() * 2 ** 31), TIME_PRESETS[rankedTime(game)], size, ratingFirst);
   return { matched };
 }
 async function unqueueMatch(db, user) {
@@ -1241,7 +1246,7 @@ function supabaseStore(sb) {
       const rows = await one(sb.from("profiles").select("id, nickname").in("id", ids));
       return Object.fromEntries(rows.map((r) => [r.id, r.nickname]));
     },
-    tryPair: async (game, user, config, seed, time, size) => await one(sb.rpc("try_pair", { p_game: game, p_user: user, p_config: config, p_seed: seed, p_time: time, p_size: size })),
+    tryPair: async (game, user, config, seed, time, size, ratingFirst) => await one(sb.rpc("try_pair", { p_game: game, p_user: user, p_config: config, p_seed: seed, p_time: time, p_size: size, ...ratingFirst ? { p_rating_first: true } : {} })),
     unqueue: async (user) => {
       await one(sb.from("match_queue").delete().eq("user_id", user));
     }
