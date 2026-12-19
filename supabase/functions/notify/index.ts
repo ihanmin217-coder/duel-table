@@ -4,7 +4,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3';
 import { SMTPClient } from 'https://deno.land/x/denomailer@1.6.0/mod.ts';
 
-const SITE = 'https://duel-table.netlify.app';
+const SITE = 'https://rule-house.netlify.app';
 const GAME_NAMES: Record<string, string> = { 'sudoku-duel': '스도쿠 듀얼', 'one-two-three-poker': '1·2·3 포커' };
 
 Deno.serve(async (req) => {
