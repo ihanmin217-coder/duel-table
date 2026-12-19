@@ -213,6 +213,15 @@ export interface Store {
   touch(id: string, seats: Seat[]): Promise<void>;
   /** 좌석별 마지막 연락 시각(ms). 기록이 없으면 null */
   seen(id: string): Promise<(number | null)[]>;
+  /** 운영 준비: user와 others 중 누군가가 서로 차단한 사이인지 (없으면 검사하지 않음) */
+  blockedAmong?(user: string, others: string[]): Promise<boolean>;
+  /** 운영자가 이용을 제한한 계정인지 (없으면 검사하지 않음) */
+  restricted?(user: string): Promise<boolean>;
+}
+
+/** 운영자가 이용을 제한한 계정은 방 만들기·참가·랭크 매칭을 할 수 없습니다 */
+export async function ensureAllowed(db: Store, user: string): Promise<void> {
+  if (db.restricted && (await db.restricted(user))) throw new ServiceError('restricted', '운영 정책에 따라 이용이 제한된 계정입니다. 문의는 이용약관의 연락처로 해 주세요.', 403);
 }
 
 export class ServiceError extends Error {
@@ -327,6 +336,7 @@ export async function createMatch(
   input: { game: string; first: 'me' | 'opp' | 'random'; options?: Record<string, string>; public?: boolean; time?: string },
   rand: () => number = Math.random,
 ): Promise<MatchView> {
+  await ensureAllowed(db, user);
   const g = spec(input.game);
   const seats = seatCount(g, g.makeConfig(0, input.options ?? {}));
   // 만든 사람은 0번 좌석. 선은 선택에 따라 정합니다.
@@ -357,7 +367,11 @@ export async function joinMatch(db: Store, user: string, code: string): Promise<
   const m = await db.getMatchByCode(code.replace(/\s/g, '').toUpperCase());
   if (!m || m.status !== 'waiting') throw new ServiceError('code', '방 코드를 찾을 수 없습니다.', 404);
   if (seatOf(m, user) !== null) return getMatchView(db, user, m.id);
+  await ensureAllowed(db, user);
   const ids = seatIds(m);
+  const others = ids.filter((x): x is string => !!x);
+  // 차단한 사이: 누가 누구를 차단했는지 드러나지 않도록 '들어갈 수 없는 방'이라고만 알립니다
+  if (db.blockedAmong && (await db.blockedAmong(user, others))) throw new ServiceError('blocked', '이 방에는 들어갈 수 없습니다.', 403);
   const full = () => new ServiceError('full', ids.length > 2 ? '이미 모든 자리가 찬 방입니다.' : '이미 두 사람이 모두 들어온 방입니다.', 409);
   // 빈 자리 중 앞자리부터 앉습니다. 동시에 들어오면 다음 빈 자리를 시도합니다
   let seat = -1;
@@ -540,6 +554,7 @@ export async function resign(db: Store, user: string, id: string): Promise<Match
 export async function queueMatch(
   db: Store, user: string, game: string, rand: () => number = Math.random, options: Record<string, string> = {}, wantBot = false,
 ): Promise<{ matched: string | null; placement: number; tier: BotLevel }> {
+  await ensureAllowed(db, user);
   const g = spec(game);
   // 랭크전은 인원(players) 말고는 기본 설정입니다
   const opts = RANKED_OPTIONS[game]?.(options) ?? {};
@@ -594,6 +609,41 @@ async function createBotMatch(db: Store, user: string, game: string, opts: Recor
   if (done.n) await db.updateMatch(row.id, { move_count: done.n });
   return row.id;
 }
+
+/**
+ * 회원 탈퇴 전 정리: 대기실은 나가고(방장이면 방을 닫고), 진행 중인 대국은 기권합니다.
+ * 끝난 대국 기록은 상대의 전적을 위해 남기고, 탈퇴한 사람의 자리는 DB가 비웁니다.
+ */
+export async function closeMatchesFor(db: Store, user: string, ids: string[]): Promise<void> {
+  await db.unqueue(user);
+  for (const id of ids) {
+    const m = await db.getMatch(id);
+    if (!m || seatOf(m, user) === null) continue;
+    try {
+      if (m.status === 'waiting') await leaveMatch(db, user, id);
+      else if (m.status === 'playing') await resign(db, user, id);
+    } catch (e) {
+      if (!(e instanceof ServiceError)) throw e;
+    }
+  }
+}
+
+/**
+ * 신고·차단할 상대 찾기: 화면에는 상대의 계정 id가 오지 않으므로, 같은 대국의 좌석 번호로 찾습니다.
+ * 요청한 사람이 그 대국의 참가자여야 합니다.
+ */
+export async function matchOpponent(db: Store, user: string, id: string, seat: number): Promise<{ match: MatchRow; target: string; nickname: string | null }> {
+  const m = await db.getMatch(id);
+  if (!m) throw new ServiceError('match', '방을 찾을 수 없습니다.', 404);
+  if (seatOf(m, user) === null) throw new ServiceError('seat', '이 방의 참가자가 아닙니다.', 403);
+  const target = seatIds(m)[seat];
+  if (!Number.isInteger(seat) || !target) throw new ServiceError('seat', '그 자리에는 아무도 없습니다.');
+  if (target === user) throw new ServiceError('self', '나 자신은 신고하거나 차단할 수 없습니다.');
+  const nick = await db.nicknames([target]);
+  return { match: m, target, nickname: nick[target] ?? null };
+}
+
+export const REPORT_REASONS = ['nickname', 'manners', 'cheating', 'other'] as const;
 
 export async function unqueueMatch(db: Store, user: string): Promise<void> {
   await db.unqueue(user);

@@ -990,6 +990,9 @@ function timeoutResult(m, now) {
   const winner = d[0] < d[1] ? 1 : d[1] < d[0] ? 0 : null;
   return { winner, reason: "timeout" };
 }
+async function ensureAllowed(db, user) {
+  if (db.restricted && await db.restricted(user)) throw new ServiceError("restricted", "운영 정책에 따라 이용이 제한된 계정입니다. 문의는 이용약관의 연락처로 해 주세요.", 403);
+}
 var ServiceError = class extends Error {
   constructor(code, message, status = 400) {
     super(message);
@@ -1049,6 +1052,7 @@ function clockPatch(g, m, state, clock, mover, now) {
   return patch;
 }
 async function createMatch(db, user, input, rand = Math.random) {
+  await ensureAllowed(db, user);
   const g = spec(input.game);
   const seats = seatCount(g, g.makeConfig(0, input.options ?? {}));
   const first = input.first === "me" ? 0 : input.first === "opp" ? 1 : Math.floor(rand() * seats);
@@ -1076,7 +1080,10 @@ async function joinMatch(db, user, code) {
   const m = await db.getMatchByCode(code.replace(/\s/g, "").toUpperCase());
   if (!m || m.status !== "waiting") throw new ServiceError("code", "방 코드를 찾을 수 없습니다.", 404);
   if (seatOf(m, user) !== null) return getMatchView(db, user, m.id);
+  await ensureAllowed(db, user);
   const ids = seatIds(m);
+  const others = ids.filter((x) => !!x);
+  if (db.blockedAmong && await db.blockedAmong(user, others)) throw new ServiceError("blocked", "이 방에는 들어갈 수 없습니다.", 403);
   const full = () => new ServiceError("full", ids.length > 2 ? "이미 모든 자리가 찬 방입니다." : "이미 두 사람이 모두 들어온 방입니다.", 409);
   let seat = -1;
   for (let i = 1; i < ids.length; i++) {
@@ -1229,6 +1236,7 @@ async function resign(db, user, id) {
   return toView(db, after, seat, g.def, state, moves.length, seen);
 }
 async function queueMatch(db, user, game, rand = Math.random, options = {}, wantBot = false) {
+  await ensureAllowed(db, user);
   const g = spec(game);
   const opts = RANKED_OPTIONS[game]?.(options) ?? {};
   const size = seatCount(g, g.makeConfig(0, opts));
@@ -1274,6 +1282,30 @@ async function createBotMatch(db, user, game, opts, size, level, rating, rand) {
   if (done.n) await db.updateMatch(row.id, { move_count: done.n });
   return row.id;
 }
+async function closeMatchesFor(db, user, ids) {
+  await db.unqueue(user);
+  for (const id of ids) {
+    const m = await db.getMatch(id);
+    if (!m || seatOf(m, user) === null) continue;
+    try {
+      if (m.status === "waiting") await leaveMatch(db, user, id);
+      else if (m.status === "playing") await resign(db, user, id);
+    } catch (e) {
+      if (!(e instanceof ServiceError)) throw e;
+    }
+  }
+}
+async function matchOpponent(db, user, id, seat) {
+  const m = await db.getMatch(id);
+  if (!m) throw new ServiceError("match", "방을 찾을 수 없습니다.", 404);
+  if (seatOf(m, user) === null) throw new ServiceError("seat", "이 방의 참가자가 아닙니다.", 403);
+  const target = seatIds(m)[seat];
+  if (!Number.isInteger(seat) || !target) throw new ServiceError("seat", "그 자리에는 아무도 없습니다.");
+  if (target === user) throw new ServiceError("self", "나 자신은 신고하거나 차단할 수 없습니다.");
+  const nick = await db.nicknames([target]);
+  return { match: m, target, nickname: nick[target] ?? null };
+}
+var REPORT_REASONS = ["nickname", "manners", "cheating", "other"];
 async function unqueueMatch(db, user) {
   await db.unqueue(user);
 }
@@ -1360,7 +1392,15 @@ function supabaseStore(sb) {
       const out = [null, null, null, null];
       for (const r of rows) out[r.seat] = Date.parse(r.seen_at);
       return out;
-    }
+    },
+    blockedAmong: async (user, others) => {
+      if (!others.length) return false;
+      const a = `blocker.eq.${user},blocked.in.(${others.join(",")})`;
+      const b = `blocked.eq.${user},blocker.in.(${others.join(",")})`;
+      const rows = await one(sb.from("blocks").select("blocker").or(`and(${a}),and(${b})`).limit(1));
+      return rows.length > 0;
+    },
+    restricted: async (user) => await one(sb.rpc("is_restricted", { u: user })) === true
   };
 }
 Deno.serve(async (req) => {
@@ -1398,6 +1438,38 @@ Deno.serve(async (req) => {
       case "unqueue":
         await unqueueMatch(db, user);
         return json({ ok: true });
+      case "block": {
+        const { match, target } = await matchOpponent(db, user, String(body.id), Number(body.seat));
+        const { error } = await sb.from("blocks").upsert({ blocker: user, blocked: target }, { onConflict: "blocker,blocked", ignoreDuplicates: true });
+        if (error) throw error;
+        if (match.status === "waiting" && match.created_by === user) {
+          const seat = SEAT_COLS[Number(body.seat)];
+          await sb.from("matches").update({ [seat]: null, updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", match.id).eq(seat, target);
+        }
+        return json({ ok: true });
+      }
+      case "report": {
+        const reason = String(body.reason);
+        if (!REPORT_REASONS.includes(reason)) return json({ error: "reason", message: "신고 사유를 골라 주세요." }, 400);
+        const { match, target, nickname } = await matchOpponent(db, user, String(body.id), Number(body.seat));
+        const since = new Date(Date.now() - 864e5).toISOString();
+        const { count } = await sb.from("reports").select("id", { count: "exact", head: true }).eq("reporter", user).gt("created_at", since);
+        if ((count ?? 0) >= 20) return json({ error: "limit", message: "오늘은 더 신고할 수 없습니다. 내일 다시 시도해 주세요." }, 429);
+        const detail = typeof body.detail === "string" ? body.detail.trim().slice(0, 500) : "";
+        const { error } = await sb.from("reports").insert({ reporter: user, target, target_nickname: nickname, match_id: match.id, reason, detail: detail || null });
+        if (error && error.code !== "23505") throw error;
+        return json({ ok: true });
+      }
+      case "withdraw": {
+        const { data: p } = await sb.from("profiles").select("nickname").eq("id", user).maybeSingle();
+        if (p && String(body.confirm ?? "").trim() !== p.nickname) return json({ error: "confirm", message: "닉네임이 맞지 않습니다." }, 400);
+        const cols = SEAT_COLS.map((c) => `${c}.eq.${user}`).join(",");
+        const active = (await sb.from("matches").select("id").in("status", ["waiting", "playing"]).or(cols)).data;
+        await closeMatchesFor(db, user, (active ?? []).map((r) => r.id));
+        const { error } = await sb.auth.admin.deleteUser(user);
+        if (error) throw error;
+        return json({ ok: true });
+      }
       default:
         return json({ error: "action", message: "알 수 없는 요청입니다." }, 400);
     }
