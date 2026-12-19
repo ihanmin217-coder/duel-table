@@ -51,8 +51,8 @@ export const LIVE_TIME_OPTIONS: Record<string, string[]> = {
 export const ASYNC_TIME_OPTIONS = ['a12', 'a24', 'a72'];
 /** 랜덤 매칭(랭크전)의 시간 규칙 */
 export const RANKED_TIME = 'm60';
-/** 게임별 랭크전 시간 규칙 (없으면 RANKED_TIME). 외통길은 규칙서의 턴 제한(3분)을 씁니다 */
-export const RANKED_TIME_BY_GAME: Record<string, string> = { oetonggil: 'm180' };
+/** 게임별 랭크전 시간 규칙 (없으면 RANKED_TIME). 외통길도 사용자 결정으로 한 수 60초 (2026-12-19) */
+export const RANKED_TIME_BY_GAME: Record<string, string> = {};
 export const rankedTime = (game: string): string => RANKED_TIME_BY_GAME[game] ?? RANKED_TIME;
 /** 랭크전에서 고를 수 있는 설정 (넘버 트릭: 3인·4인 대기열이 따로) */
 export const RANKED_OPTIONS: Record<string, (o: Record<string, string>) => Record<string, string>> = {

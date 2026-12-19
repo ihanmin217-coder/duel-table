@@ -929,7 +929,7 @@ var LIVE_TIME_OPTIONS = {
 };
 var ASYNC_TIME_OPTIONS = ["a12", "a24", "a72"];
 var RANKED_TIME = "m60";
-var RANKED_TIME_BY_GAME = { oetonggil: "m180" };
+var RANKED_TIME_BY_GAME = {};
 var rankedTime = (game) => RANKED_TIME_BY_GAME[game] ?? RANKED_TIME;
 var RANKED_OPTIONS = {
   "number-trick": (o) => ({ players: o.players === "3" ? "3" : "4" })

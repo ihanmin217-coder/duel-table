@@ -341,7 +341,7 @@ describe('온라인 대국 서비스', () => {
       expect(end.result).toEqual({ winner: 0, reason: 'timeout' });
     });
 
-    it('시간 제한은 없음·한 수 60초·3분, 랭크전은 한 수 3분입니다', async () => {
+    it('시간 제한은 없음·한 수 60초·3분, 랭크전은 한 수 60초입니다', async () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(T0);
       const db = memStore();
@@ -350,7 +350,7 @@ describe('온라인 대국 서비스', () => {
       await queueMatch(db, 'A', 'oetonggil');
       const { matched } = await queueMatch(db, 'B', 'oetonggil');
       const v = await getMatchView(db, 'B', matched!);
-      expect(v.timeControl).toEqual({ kind: 'move', sec: 180 });
+      expect(v.timeControl).toEqual({ kind: 'move', sec: 60 });
       expect((v.view as { deck: string }).deck).toBe('basic');
     });
   });
