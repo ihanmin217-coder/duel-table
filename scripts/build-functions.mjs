@@ -6,7 +6,7 @@ const noBots = {
   setup(b) {
     b.onResolve({ filter: /\/bot\.js$/ }, (a) => ({ path: a.path, namespace: 'no-bot' }));
     b.onLoad({ filter: /.*/, namespace: 'no-bot' }, () => ({
-      contents: 'const no = () => { throw new Error("서버에서는 봇을 쓰지 않습니다"); }; export const sudokuBot = no, pokerBot = no, numberTrickBot = no;',
+      contents: 'const no = () => { throw new Error("서버에서는 봇을 쓰지 않습니다"); }; export const sudokuBot = no, pokerBot = no, numberTrickBot = no, oetonggilBot = no;',
       loader: 'js',
     }));
   },

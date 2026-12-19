@@ -1,4 +1,4 @@
-import { SudokuArt, PokerArt, TrickArt } from './art/GameArt.js';
+import { SudokuArt, PokerArt, TrickArt, OetonggilArt } from './art/GameArt.js';
 /**
  * 화면에 올라가는 게임 목록. 새 게임은 엔진(GameDef)과 화면 컴포넌트를 만든 뒤 여기에 한 줄 추가합니다.
  */
@@ -8,6 +8,8 @@ import type { Match } from './match.js';
 import { GAME_SPECS, seatCount, type AnyGame } from '../games/index.js';
 import { NumberTrickGame } from './number-trick/NumberTrickGame.js';
 import { numberTrickRules } from './number-trick/rules.js';
+import { OetonggilGame } from './oetonggil/OetonggilGame.js';
+import { oetonggilRules } from './oetonggil/rules.js';
 import { SudokuGame } from './sudoku/SudokuGame.js';
 import { PokerGame } from './poker/PokerGame.js';
 import type { RuleBook } from './rules/RulesDialog.js';
@@ -82,5 +84,19 @@ export const GAMES: GameEntry[] = [
     ...GAME_SPECS['number-trick'],
     seatsFor: (o) => seatCount(GAME_SPECS['number-trick'], GAME_SPECS['number-trick'].makeConfig(0, o)),
     Component: NumberTrickGame,
+  },  {
+    id: 'oetonggil',
+    name: '외통길',
+    players: '2인',
+    tags: ['추상 전략', '길 잇기', '타일 놓기', '수읽기'],
+    length: '한 판 약 17턴',
+    Art: OetonggilArt,
+    tagline: '번갈아 타일을 놓아 입구에서 출구까지 단 하나의 길을 만듭니다. 마지막 타일을 놓거나, 길이 막혔음을 먼저 꿰뚫어 보면 승리.',
+    rules: oetonggilRules,
+    firstLabel: '선공',
+    options: [{ key: 'deck', label: '시작 카드', choices: [{ value: 'basic', label: '기본 12장 중 1장' }, { value: 'draft', label: '숙련자용 3장 추리기' }] }],
+    ...GAME_SPECS.oetonggil,
+    seatsFor: () => 2,
+    Component: OetonggilGame,
   },
 ];

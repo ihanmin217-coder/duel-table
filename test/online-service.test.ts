@@ -317,4 +317,41 @@ describe('온라인 대국 서비스', () => {
       expect(v.clock?.deadline.filter(Boolean)).toEqual([T0 + 60_000]);
     });
   });
+
+  describe('외통길', () => {
+    afterEach(() => vi.useRealTimers());
+    const T0 = Date.parse('2026-12-19T00:00:00Z');
+
+    it('"막혔다!" 뒤 증명 3분은 시간 제한이 없어도 걸리고, 넘기면 선언한 사람이 이깁니다', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(T0);
+      const db = memStore();
+      const a = await createMatch(db, 'A', { game: 'oetonggil', first: 'me' });
+      await joinMatch(db, 'B', a.inviteCode!);
+      const v0 = await startMatch(db, 'A', a.id);
+      expect(v0.clock).toBeNull();
+      vi.setSystemTime(T0 + 5_000);
+      const v1 = await playMove(db, 'A', a.id, { t: 'call' });
+      expect(v1.clock?.deadline).toEqual([null, T0 + 5_000 + 180_000]);
+      // 틀린 증명은 거절되고 대국은 그대로입니다
+      expect(await err(playMove(db, 'B', a.id, { t: 'prove', cells: [[0, 5]] }))).toBe('illegal:proof');
+      vi.setSystemTime(T0 + 5_000 + 180_001);
+      const end = await getMatchView(db, 'B', a.id);
+      expect(end.status).toBe('over');
+      expect(end.result).toEqual({ winner: 0, reason: 'timeout' });
+    });
+
+    it('시간 제한은 없음·한 수 60초·3분, 랭크전은 한 수 3분입니다', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(T0);
+      const db = memStore();
+      expect((await createMatch(db, 'A', { game: 'oetonggil', first: 'me', time: 'm180', options: { deck: 'draft' } })).timeControl).toEqual({ kind: 'move', sec: 180 });
+      expect(await err(createMatch(db, 'A', { game: 'oetonggil', first: 'me', time: 'a24' }))).toBe('time');
+      await queueMatch(db, 'A', 'oetonggil');
+      const { matched } = await queueMatch(db, 'B', 'oetonggil');
+      const v = await getMatchView(db, 'B', matched!);
+      expect(v.timeControl).toEqual({ kind: 'move', sec: 180 });
+      expect((v.view as { deck: string }).deck).toBe('basic');
+    });
+  });
 });

@@ -31,6 +31,7 @@ var no = () => {
 var sudokuBot = no;
 var pokerBot = no;
 var numberTrickBot = no;
+var oetonggilBot = no;
 
 // src/games/sudoku-duel/engine.ts
 var range9 = [0, 1, 2, 3, 4, 5, 6, 7, 8];
@@ -377,6 +378,324 @@ var oneTwoThreePoker = {
   bot: (s, seat, level, rng) => toAct(s).includes(seat) ? pokerBot(view(s, seat), legalMoves2(s, seat), level, rng) : null
 };
 
+// src/games/oetonggil/cards.ts
+var BASIC_CARDS = 12;
+var CARDS = [
+  { in: [34, 2], out: [24, 3], t: [[17, 6], [25, 5], [28, 3]], n: [[4, 6], [10, 4]], min: 9 },
+  { in: [31, 2], out: [0, 3], t: [[6, 2], [21, 2], [25, 3]], n: [[3, 3], [7, 4]], min: 12 },
+  { in: [35, 2], out: [6, 3], t: [[9, 5], [12, 1], [28, 4]], n: [[4, 3], [6, 2]], min: 13 },
+  { in: [30, 2], out: [34, 2], t: [[13, 4], [16, 5], [32, 1]], n: [[2, 5], [8, 4]], min: 14 },
+  { in: [34, 2], out: [18, 3], t: [[16, 6], [19, 1], [35, 3]], n: [[1, 3], [11, 3]], min: 14 },
+  { in: [6, 3], out: [33, 2], t: [[9, 5], [20, 2], [24, 4]], n: [[1, 6], [9, 3]], min: 15 },
+  { in: [32, 2], out: [12, 3], t: [[4, 6], [8, 6], [27, 4]], n: [[3, 5], [10, 5]], min: 17 },
+  { in: [33, 2], out: [18, 3], t: [[10, 2], [23, 2], [26, 4]], n: [[4, 5], [6, 3]], min: 17 },
+  { in: [0, 3], out: [30, 2], t: [[7, 2], [11, 2], [22, 4]], n: [[1, 4], [10, 4]], min: 17 },
+  { in: [24, 3], out: [35, 2], t: [[15, 1], [19, 5], [29, 2]], n: [[5, 5], [8, 4]], min: 18 },
+  { in: [34, 2], out: [12, 3], t: [[8, 1], [27, 2], [31, 5]], n: [[4, 4], [8, 6]], min: 19 },
+  { in: [31, 2], out: [6, 3], t: [[10, 5], [26, 6], [30, 1]], n: [[5, 4], [6, 5]], min: 19 },
+  { in: [30, 2], out: [0, 3], t: [[1, 5], [9, 3], [19, 1]], n: [[2, 3], [6, 5]], min: 11 },
+  { in: [34, 2], out: [18, 3], t: [[3, 5], [13, 5], [27, 4]], n: [[4, 2], [8, 3]], min: 12 },
+  { in: [32, 2], out: [6, 3], t: [[14, 2], [22, 6], [33, 5]], n: [[3, 5], [10, 3]], min: 12 },
+  { in: [24, 3], out: [35, 2], t: [[8, 4], [28, 2], [30, 1]], n: [[4, 3], [6, 2]], min: 12 },
+  { in: [0, 3], out: [24, 3], t: [[7, 3], [18, 4], [21, 2]], n: [[0, 3], [6, 4]], min: 12 },
+  { in: [35, 2], out: [30, 2], t: [[21, 5], [25, 2], [29, 3]], n: [[5, 6], [8, 3]], min: 13 },
+  { in: [0, 3], out: [30, 3], t: [[14, 5], [25, 6], [33, 3]], n: [[3, 2], [7, 5]], min: 13 },
+  { in: [24, 3], out: [33, 2], t: [[9, 5], [20, 3], [34, 5]], n: [[4, 4], [6, 2]], min: 14 },
+  { in: [18, 3], out: [32, 2], t: [[16, 4], [20, 3], [33, 3]], n: [[2, 4], [8, 4]], min: 14 },
+  { in: [24, 3], out: [33, 2], t: [[4, 4], [22, 3], [26, 3]], n: [[3, 4], [10, 5]], min: 14 },
+  { in: [30, 2], out: [6, 3], t: [[4, 6], [8, 5], [21, 6]], n: [[2, 3], [8, 5]], min: 14 },
+  { in: [30, 3], out: [6, 3], t: [[8, 5], [12, 2], [25, 3]], n: [[5, 3], [9, 4]], min: 14 },
+  { in: [34, 2], out: [6, 3], t: [[1, 6], [9, 2], [22, 3]], n: [[2, 4], [10, 4]], min: 14 },
+  { in: [12, 3], out: [33, 2], t: [[13, 5], [16, 3], [24, 4]], n: [[5, 4], [6, 3]], min: 14 },
+  { in: [0, 3], out: [33, 2], t: [[9, 2], [25, 4], [29, 3]], n: [[0, 4], [9, 5]], min: 14 },
+  { in: [31, 2], out: [35, 2], t: [[0, 4], [8, 2], [26, 1]], n: [[5, 5], [6, 6]], min: 14 },
+  { in: [0, 3], out: [34, 2], t: [[7, 1], [16, 2], [35, 3]], n: [[3, 3], [11, 6]], min: 15 },
+  { in: [30, 3], out: [35, 2], t: [[2, 4], [10, 3], [19, 2]], n: [[4, 3], [7, 4]], min: 15 },
+  { in: [32, 2], out: [0, 3], t: [[6, 2], [20, 5], [28, 6]], n: [[2, 4], [10, 4]], min: 15 },
+  { in: [30, 3], out: [35, 2], t: [[10, 5], [28, 4], [31, 3]], n: [[2, 5], [7, 4]], min: 15 },
+  { in: [34, 2], out: [0, 3], t: [[2, 6], [10, 1], [26, 2]], n: [[0, 5], [11, 2]], min: 15 },
+  { in: [30, 2], out: [34, 2], t: [[3, 6], [16, 5], [20, 2]], n: [[3, 3], [7, 3]], min: 16 },
+  { in: [31, 2], out: [12, 3], t: [[10, 4], [21, 5], [34, 1]], n: [[4, 4], [10, 5]], min: 16 },
+  { in: [12, 3], out: [35, 2], t: [[15, 2], [18, 1], [28, 3]], n: [[1, 4], [9, 6]], min: 16 },
+  { in: [30, 3], out: [0, 3], t: [[13, 2], [21, 4], [24, 1]], n: [[1, 5], [7, 5]], min: 17 },
+  { in: [30, 2], out: [35, 2], t: [[4, 4], [15, 1], [19, 4]], n: [[5, 4], [11, 6]], min: 17 },
+  { in: [33, 2], out: [0, 3], t: [[12, 4], [20, 3], [28, 1]], n: [[5, 5], [11, 2]], min: 18 },
+  { in: [32, 2], out: [6, 3], t: [[11, 3], [14, 4], [22, 6]], n: [[2, 5], [9, 5]], min: 18 },
+  { in: [12, 3], out: [35, 2], t: [[6, 2], [9, 3], [27, 6]], n: [[5, 3], [11, 4]], min: 18 },
+  { in: [35, 2], out: [0, 3], t: [[14, 5], [28, 6], [32, 5]], n: [[1, 5], [11, 3]], min: 18 },
+  { in: [30, 2], out: [6, 3], t: [[14, 5], [23, 6], [27, 5]], n: [[1, 5], [8, 5]], min: 18 },
+  { in: [0, 3], out: [34, 2], t: [[9, 6], [24, 2], [27, 1]], n: [[5, 4], [7, 6]], min: 19 },
+  { in: [32, 2], out: [0, 3], t: [[5, 6], [19, 2], [22, 2]], n: [[2, 6], [9, 5]], min: 19 },
+  { in: [30, 2], out: [0, 3], t: [[5, 6], [7, 4], [15, 5]], n: [[3, 5], [11, 4]], min: 19 },
+  { in: [32, 2], out: [18, 3], t: [[5, 6], [22, 1], [26, 3]], n: [[5, 6], [8, 4]], min: 20 },
+  { in: [31, 2], out: [35, 2], t: [[0, 4], [13, 2], [26, 4]], n: [[4, 5], [6, 4]], min: 20 }
+];
+
+// src/games/oetonggil/routes.ts
+var N = 6;
+var CELLS = 36;
+var SLOTS = 12;
+var PID = [[0, 1, 2, 3], [1, 0, 4, 5], [2, 4, 0, 6], [3, 5, 6, 0]];
+var cache = /* @__PURE__ */ new Map();
+function routesOf(card) {
+  const hit = cache.get(card);
+  if (hit) return hit;
+  const K = CARDS[card];
+  const fix = new Uint8Array(CELLS);
+  const lim = new Uint8Array(SLOTS);
+  K.t.forEach(([i, q]) => fix[i] = q);
+  K.n.forEach(([s, v]) => lim[s] = v);
+  const need = K.t.length;
+  const [goal, od] = K.out;
+  const seen = new Uint8Array(CELLS);
+  const mark = new Int32Array(CELLS);
+  const stack = new Int32Array(CELLS);
+  const cnt = new Uint8Array(SLOTS);
+  const piece = new Uint8Array(CELLS);
+  const path = [];
+  const out = [];
+  let stamp = 0;
+  const reach = (x) => {
+    stamp++;
+    let sp = 0;
+    stack[sp++] = x;
+    mark[x] = stamp;
+    while (sp) {
+      const y = stack[--sp], r = y / N | 0, c = y % N;
+      const nb = [c < 5 ? y + 1 : -1, r < 5 ? y + N : -1, c ? y - 1 : -1, r ? y - N : -1];
+      for (const z of nb) if (z >= 0 && !seen[z] && mark[z] !== stamp) {
+        mark[z] = stamp;
+        stack[sp++] = z;
+      }
+    }
+    if (mark[goal] !== stamp) return false;
+    for (const [i] of K.t) if (!seen[i] && mark[i] !== stamp) return false;
+    return true;
+  };
+  const go = (x, from, got) => {
+    const r = x / N | 0, c = x % N;
+    if (lim[r] && cnt[r] === lim[r] || lim[N + c] && cnt[N + c] === lim[N + c]) return;
+    const f = fix[x];
+    seen[x] = 1;
+    cnt[r]++;
+    cnt[N + c]++;
+    path.push(x);
+    if (f) got++;
+    if (x === goal) {
+      const q = from === od ? 0 : PID[from][od];
+      if (q && (!f || f === q) && got === need && lim.every((v, s) => !v || v === cnt[s])) {
+        piece[x] = q;
+        out.push({ p: piece.slice(), cnt: cnt.slice(), cells: path.slice() });
+        piece[x] = 0;
+      }
+    } else {
+      for (let d = 0; d < 4; d++) {
+        if (d === from || f && f !== PID[from][d]) continue;
+        if (d === 0 ? r === 0 : d === 1 ? c === 5 : d === 2 ? r === 5 : c === 0) continue;
+        const y = d === 0 ? x - N : d === 1 ? x + 1 : d === 2 ? x + N : x - 1;
+        if (seen[y] || !reach(y)) continue;
+        piece[x] = PID[from][d];
+        go(y, (d + 2) % 4, got);
+        piece[x] = 0;
+      }
+    }
+    seen[x] = 0;
+    cnt[r]--;
+    cnt[N + c]--;
+    path.pop();
+  };
+  go(K.in[0], K.in[1], 0);
+  cache.set(card, out);
+  return out;
+}
+function fits(r, tiles, nums) {
+  for (let i = 0; i < CELLS; i++) if (tiles[i] && r.p[i] !== tiles[i]) return false;
+  for (let s = 0; s < SLOTS; s++) if (nums[s] && r.cnt[s] !== nums[s]) return false;
+  return true;
+}
+function possibleRoutes(card, tiles, nums, list = routesOf(card)) {
+  return list.filter((r) => fits(r, tiles, nums));
+}
+function completedRoute(card, tiles, nums) {
+  for (const r of routesOf(card)) if (fits(r, tiles, nums) && r.cells.every((i) => tiles[i])) return r;
+  return null;
+}
+var adjacent = (a, b) => {
+  const d = Math.abs(a - b);
+  return d === N || d === 1 && (a / N | 0) === (b / N | 0);
+};
+function straight(cells) {
+  const s = [...cells].sort((a, b) => a - b);
+  const d = s.length > 1 ? s[1] - s[0] : 0;
+  return s.every((x, i) => !i || x - s[i - 1] === d && adjacent(x, s[i - 1]));
+}
+
+// src/games/oetonggil/engine.ts
+var TOKENS = 3;
+var PROOF_MS = 18e4;
+var other3 = (s) => s === 0 ? 1 : 0;
+var isInt = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi;
+function setUp(s, card) {
+  const K = CARDS[card];
+  s.card = card;
+  s.tiles = Array(CELLS).fill(0);
+  s.nums = Array(SLOTS).fill(0);
+  K.t.forEach(([i, p]) => s.tiles[i] = p);
+  K.n.forEach(([q, v]) => s.nums[q] = v);
+  s.phase = "play";
+  s.turn = s.first;
+}
+function init3(config, rng) {
+  const deck = config.deck === "draft" ? "draft" : "basic";
+  const s = {
+    first: config.first,
+    deck,
+    phase: "draft",
+    turn: config.first,
+    offer: [],
+    cut: null,
+    card: -1,
+    tiles: Array(CELLS).fill(0),
+    nums: Array(SLOTS).fill(0),
+    tokens: [TOKENS, TOKENS],
+    caller: null,
+    log: [],
+    over: null
+  };
+  if (deck === "basic") setUp(s, Math.floor(rng() * BASIC_CARDS));
+  else {
+    while (s.offer.length < 3) {
+      const c = Math.floor(rng() * CARDS.length);
+      if (!s.offer.includes(c)) s.offer.push(c);
+    }
+  }
+  return s;
+}
+var emptyCells = (s) => s.tiles.flatMap((p, i) => p ? [] : [i]);
+function placementsOk(s, cells) {
+  if (!Array.isArray(cells)) return "move";
+  const seen = /* @__PURE__ */ new Set();
+  for (const c of cells) {
+    if (!Array.isArray(c) || !isInt(c[0], 0, CELLS - 1)) return "cell";
+    if (!isInt(c[1], 1, 6)) return "piece";
+    if (s.tiles[c[0]] || seen.has(c[0])) return "filled";
+    seen.add(c[0]);
+  }
+  return null;
+}
+function check2(s, seat, m) {
+  if (s.over) return "over";
+  if (seat !== s.turn) return "turn";
+  if (!m || typeof m !== "object") return "move";
+  switch (m.t) {
+    case "cut":
+      if (s.phase !== "draft" || s.cut !== null) return "phase";
+      return s.offer.includes(m.card) ? null : "card";
+    case "pick":
+      if (s.phase !== "draft" || s.cut === null) return "phase";
+      return s.offer.includes(m.card) && m.card !== s.cut ? null : "card";
+    case "tile": {
+      if (s.phase !== "play") return "phase";
+      if (!emptyCells(s).length) return "full";
+      if (!Array.isArray(m.cells) || m.cells.length < 1 || m.cells.length > 3) return "count";
+      const bad = placementsOk(s, m.cells);
+      if (bad) return bad;
+      if (!straight(m.cells.map((c) => c[0]))) return "line";
+      if (m.num !== void 0) {
+        if (!m.num || !isInt(m.num.s, 0, SLOTS - 1)) return "slot";
+        if (!isInt(m.num.v, 1, 6)) return "value";
+        if (s.nums[m.num.s]) return "numTaken";
+        if (s.tokens[seat] < 1) return "tokens";
+      }
+      return null;
+    }
+    case "call":
+      return s.phase === "play" ? null : "phase";
+    case "prove":
+      if (s.phase !== "proof") return "phase";
+      return placementsOk(s, m.cells);
+    case "concede":
+      return s.phase === "proof" ? null : "phase";
+    default:
+      return "move";
+  }
+}
+function play3(s0, seat, m) {
+  const bad = check2(s0, seat, m);
+  if (bad) return { ok: false, reason: bad };
+  const s = structuredClone(s0);
+  s.log.push({ seat, move: structuredClone(m) });
+  switch (m.t) {
+    case "cut":
+      s.cut = m.card;
+      s.turn = other3(seat);
+      break;
+    case "pick":
+      setUp(s, m.card);
+      break;
+    case "tile": {
+      m.cells.forEach(([i, p]) => s.tiles[i] = p);
+      const done = completedRoute(s.card, s.tiles, s.nums);
+      if (done) {
+        s.phase = "over";
+        s.over = { winner: seat, reason: "build", detail: { cells: done.cells } };
+        break;
+      }
+      if (m.num) {
+        s.nums[m.num.s] = m.num.v;
+        s.tokens[seat]--;
+      }
+      s.turn = other3(seat);
+      break;
+    }
+    case "call":
+      s.phase = "proof";
+      s.caller = seat;
+      s.turn = other3(seat);
+      break;
+    case "prove": {
+      const t = s.tiles.slice();
+      m.cells.forEach(([i, p]) => t[i] = p);
+      const done = completedRoute(s.card, t, s.nums);
+      if (!done) return { ok: false, reason: "proof" };
+      s.tiles = t;
+      s.phase = "over";
+      s.over = { winner: seat, reason: "proved", detail: { cells: done.cells } };
+      break;
+    }
+    case "concede":
+      s.phase = "over";
+      s.over = blockedResult(s);
+      break;
+  }
+  return { ok: true, state: s };
+}
+function blockedResult(s, reason = "blocked") {
+  const r = possibleRoutes(s.card, s.tiles, s.nums)[0];
+  return { winner: s.caller ?? other3(s.turn), reason, detail: { possible: r ? Array.from(r.p) : null } };
+}
+function legalMoves3(s, seat = s.turn) {
+  if (s.over || seat !== s.turn) return [];
+  if (s.phase === "draft") return s.cut === null ? s.offer.map((card) => ({ t: "cut", card })) : s.offer.filter((c) => c !== s.cut).map((card) => ({ t: "pick", card }));
+  if (s.phase === "proof") return [{ t: "concede" }];
+  const out = [{ t: "call" }];
+  for (const i of emptyCells(s)) for (let p = 1; p <= 6; p++) out.push({ t: "tile", cells: [[i, p]] });
+  return out;
+}
+var oetonggil = {
+  id: "oetonggil",
+  name: "외통길",
+  players: { min: 2, max: 2 },
+  init: init3,
+  toAct: (s) => s.over ? [] : [s.turn],
+  legalMoves: legalMoves3,
+  play: play3,
+  result: (s) => s.over,
+  // 모든 정보가 공개된 게임이라 그대로 보여 줍니다.
+  view: (s) => s,
+  bot: (s, seat, level, rng) => seat === s.turn && !s.over ? oetonggilBot(s, level, rng) : null
+};
+
 // src/games/number-trick/engine.ts
 var ROUNDS2 = 3;
 var HAND_SIZE = 8;
@@ -442,7 +761,7 @@ function deal(s) {
   s.table = [];
   s.roundScores.push(Array(s.players).fill(0));
 }
-function init3(config, rng = Math.random) {
+function init4(config, rng = Math.random) {
   const P = config.players === 3 ? 3 : 4;
   const first = config.first !== void 0 && config.first >= 0 && config.first < P ? config.first : Math.floor(rng() * P);
   const s = {
@@ -467,7 +786,7 @@ function toAct2(s) {
   if (s.over) return [];
   return [(s.lead + s.table.length) % s.players];
 }
-function legalMoves3(s, seat) {
+function legalMoves4(s, seat) {
   if (!toAct2(s).includes(seat)) return [];
   return followable(s.hands[seat], s.table[0]).map((card) => ({ card }));
 }
@@ -492,7 +811,7 @@ function forfeitResult(s, loser, reason) {
   const top = places.map((x, p) => x === 1 ? p : -1).filter((p) => p >= 0);
   return { winner: top.length === 1 ? top[0] : null, reason, places, detail: { loser, winners: top, scores: [...s.scores] } };
 }
-function play3(s0, seat, m) {
+function play4(s0, seat, m) {
   if (s0.over) return { ok: false, reason: "over" };
   if (!toAct2(s0).includes(seat)) return { ok: false, reason: "turn" };
   const card = m?.card;
@@ -555,10 +874,10 @@ var numberTrick = {
   id: "number-trick",
   name: "넘버 트릭",
   players: { min: 3, max: 4 },
-  init: init3,
+  init: init4,
   toAct: toAct2,
-  legalMoves: legalMoves3,
-  play: play3,
+  legalMoves: legalMoves4,
+  play: play4,
   result: (s) => s.over,
   view: view2,
   bot: (s, seat, level, rng) => toAct2(s).includes(seat) ? numberTrickBot(view2(s, seat), level, rng) : null
@@ -580,6 +899,11 @@ var GAME_SPECS = {
     },
     seats: (c) => c.players === 3 ? 3 : 4,
     forfeit: (s, loser, reason) => forfeitResult(s, loser, reason)
+  },
+  oetonggil: {
+    def: oetonggil,
+    makeConfig: (first, o) => ({ first, deck: o.deck === "draft" ? "draft" : "basic" }),
+    forcedLimitMs: (s) => s.phase === "proof" ? PROOF_MS : null
   }
 };
 
@@ -589,6 +913,7 @@ var TIME_PRESETS = {
   m30: { kind: "move", sec: 30 },
   m60: { kind: "move", sec: 60 },
   m120: { kind: "move", sec: 120 },
+  m180: { kind: "move", sec: 180 },
   t3: { kind: "total", sec: 180 },
   t5: { kind: "total", sec: 300 },
   t10: { kind: "total", sec: 600 },
@@ -599,10 +924,13 @@ var TIME_PRESETS = {
 var LIVE_TIME_OPTIONS = {
   "sudoku-duel": ["none", "m30", "m60", "t3", "t5", "t10"],
   "one-two-three-poker": ["none", "m60", "m120"],
-  "number-trick": ["none", "m30", "m60"]
+  "number-trick": ["none", "m30", "m60"],
+  oetonggil: ["none", "m60", "m180"]
 };
 var ASYNC_TIME_OPTIONS = ["a12", "a24", "a72"];
 var RANKED_TIME = "m60";
+var RANKED_TIME_BY_GAME = { oetonggil: "m180" };
+var rankedTime = (game) => RANKED_TIME_BY_GAME[game] ?? RANKED_TIME;
 var RANKED_OPTIONS = {
   "number-trick": (o) => ({ players: o.players === "3" ? "3" : "4" })
 };
@@ -627,6 +955,13 @@ function advanceClock(tc, clock, toAct3, mover, now, seats = 2) {
 }
 var SEAT_COLS = ["seat0", "seat1", "seat2", "seat3"];
 var DEADLINE_COLS = ["deadline0", "deadline1", "deadline2", "deadline3"];
+function withForcedLimit(g, state, patch, now) {
+  const ms = g.forcedLimitMs?.(state);
+  if (ms == null) return patch;
+  const out = { ...patch };
+  for (const p of g.def.toAct(state)) out[DEADLINE_COLS[p]] = new Date(now + ms).toISOString();
+  return out;
+}
 function noDeadlines(seats = 2) {
   return Object.fromEntries(DEADLINE_COLS.slice(0, Math.max(2, seats)).map((k) => [k, null]));
 }
@@ -794,9 +1129,9 @@ async function toView(db, m, seat, def, state, moveCount) {
     ranked: m.ranked,
     ratingChange: m.rating_change ?? null,
     timeControl: m.time_control ?? { kind: "none" },
-    clock: m.status === "playing" && m.clock ? {
+    clock: m.status === "playing" && (m.clock || deadlinesOf(m).some(Boolean)) ? {
       deadline: deadlinesOf(m).map((d) => d ? Date.parse(d) : null),
-      bank: all.map((_, p) => m.time_control.kind === "total" && m.clock.since[p] === null ? m.clock.bank[p] : null),
+      bank: all.map((_, p) => m.clock && m.time_control.kind === "total" && m.clock.since[p] === null ? m.clock.bank[p] : null),
       now: Date.now()
     } : null
   };
@@ -816,7 +1151,10 @@ async function playMove(db, user, id, move) {
     const result = g.def.result(r.state);
     const patch = { move_count: moves.length + 1 };
     if (result) Object.assign(patch, { status: "over", result, ...noDeadlines(m.seats ?? 2) });
-    else Object.assign(patch, advanceClock(m.time_control, m.clock, g.def.toAct(r.state), seat, Date.now(), m.seats ?? 2));
+    else {
+      const now = Date.now();
+      Object.assign(patch, withForcedLimit(g, r.state, advanceClock(m.time_control, m.clock, g.def.toAct(r.state), seat, now, m.seats ?? 2), now));
+    }
     await db.updateMatch(id, patch);
     const after = result && m.ranked ? await db.getMatch(id) ?? { ...m, ...patch } : { ...m, ...patch };
     return toView(db, after, seat, g.def, r.state, moves.length + 1);
@@ -836,7 +1174,7 @@ async function queueMatch(db, user, game, rand = Math.random, options = {}) {
   const opts = RANKED_OPTIONS[game]?.(options) ?? {};
   const size = seatCount(g, g.makeConfig(0, opts));
   const first = Math.floor(rand() * size);
-  const matched = await db.tryPair(game, user, g.makeConfig(first, opts), Math.floor(rand() * 2 ** 31), TIME_PRESETS[RANKED_TIME], size);
+  const matched = await db.tryPair(game, user, g.makeConfig(first, opts), Math.floor(rand() * 2 ** 31), TIME_PRESETS[rankedTime(game)], size);
   return { matched };
 }
 async function unqueueMatch(db, user) {
