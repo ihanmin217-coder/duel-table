@@ -2,13 +2,13 @@
  * Supabase 서버 함수 'match'의 입구 (Deno). scripts/build-functions.mjs가 엔진과 함께 하나로 묶어
  * supabase/functions/match/index.js를 만듭니다.
  *
- * 요청: POST { action: 'create' | 'join' | 'start' | 'leave' | 'state' | 'play' | 'resign' | 'queue' | 'unqueue', ... }
+ * 요청: POST { action: 'create' | 'join' | 'start' | 'leave' | 'state' | 'play' | 'resign' | 'queue' | 'unqueue' | 'block' | 'report' | 'withdraw', ... }
  * 로그인한 사용자의 토큰(Authorization: Bearer)이 있어야 합니다.
  */
 // @ts-expect-error Deno에서 npm: 주소로 가져옵니다
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import type { RecordedMove } from '../core/game.js';
-import { createMatch, getMatchView, joinMatch, leaveMatch, playMove, queueMatch, replayMatch, resign, startMatch, unqueueMatch, ServiceError, SEAT_COLS, type MatchRow, type Store } from './service.js';
+import { closeMatchesFor, matchOpponent, REPORT_REASONS, createMatch, getMatchView, joinMatch, leaveMatch, playMove, queueMatch, replayMatch, resign, startMatch, unqueueMatch, ServiceError, SEAT_COLS, type MatchRow, type Store } from './service.js';
 
 declare const Deno: { env: { get(k: string): string | undefined }; serve(h: (r: Request) => Promise<Response>): void };
 
@@ -60,6 +60,14 @@ function supabaseStore(sb: any): Store {
     unqueue: async (user) => {
       await one(sb.from('match_queue').delete().eq('user_id', user));
     },
+    blockedAmong: async (user, others) => {
+      if (!others.length) return false;
+      const a = `blocker.eq.${user},blocked.in.(${others.join(',')})`;
+      const b = `blocked.eq.${user},blocker.in.(${others.join(',')})`;
+      const rows = (await one(sb.from('blocks').select('blocker').or(`and(${a}),and(${b})`).limit(1))) as unknown[];
+      return rows.length > 0;
+    },
+    restricted: async (user) => (await one(sb.rpc('is_restricted', { u: user }))) === true,
   };
 }
 
@@ -99,6 +107,40 @@ Deno.serve(async (req: Request) => {
       case 'unqueue':
         await unqueueMatch(db, user);
         return json({ ok: true });
+      case 'block': {
+        const { match, target } = await matchOpponent(db, user, String(body.id), Number(body.seat));
+        const { error } = await sb.from('blocks').upsert({ blocker: user, blocked: target }, { onConflict: 'blocker,blocked', ignoreDuplicates: true });
+        if (error) throw error;
+        // 방장이 대기실에서 차단하면 그 사람을 방에서 내보냅니다
+        if (match.status === 'waiting' && match.created_by === user) {
+          const seat = SEAT_COLS[Number(body.seat)];
+          await sb.from('matches').update({ [seat]: null, updated_at: new Date().toISOString() }).eq('id', match.id).eq(seat, target);
+        }
+        return json({ ok: true });
+      }
+      case 'report': {
+        const reason = String(body.reason);
+        if (!(REPORT_REASONS as readonly string[]).includes(reason)) return json({ error: 'reason', message: '신고 사유를 골라 주세요.' }, 400);
+        const { match, target, nickname } = await matchOpponent(db, user, String(body.id), Number(body.seat));
+        const since = new Date(Date.now() - 86_400_000).toISOString();
+        const { count } = await sb.from('reports').select('id', { count: 'exact', head: true }).eq('reporter', user).gt('created_at', since);
+        if ((count ?? 0) >= 20) return json({ error: 'limit', message: '오늘은 더 신고할 수 없습니다. 내일 다시 시도해 주세요.' }, 429);
+        const detail = typeof body.detail === 'string' ? body.detail.trim().slice(0, 500) : '';
+        const { error } = await sb.from('reports').insert({ reporter: user, target, target_nickname: nickname, match_id: match.id, reason, detail: detail || null });
+        if (error && error.code !== '23505') throw error; // 같은 대국에서 같은 사람을 이미 신고함
+        return json({ ok: true });
+      }
+      case 'withdraw': {
+        // 회원 탈퇴: 화면에서 닉네임을 한 번 더 입력해야 합니다
+        const { data: p } = await sb.from('profiles').select('nickname').eq('id', user).maybeSingle();
+        if (p && String(body.confirm ?? '').trim() !== p.nickname) return json({ error: 'confirm', message: '닉네임이 맞지 않습니다.' }, 400);
+        const cols = SEAT_COLS.map((c) => `${c}.eq.${user}`).join(',');
+        const active = (await sb.from('matches').select('id').in('status', ['waiting', 'playing']).or(cols)).data as { id: string }[] | null;
+        await closeMatchesFor(db, user, (active ?? []).map((r) => r.id));
+        const { error } = await sb.auth.admin.deleteUser(user);
+        if (error) throw error;
+        return json({ ok: true });
+      }
       default:
         return json({ error: 'action', message: '알 수 없는 요청입니다.' }, 400);
     }

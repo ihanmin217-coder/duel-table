@@ -8,6 +8,8 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 export interface Profile {
   id: string;
   nickname: string;
+  /** 동의한 약관 버전 (없으면 아직 동의 전) */
+  terms_version: string | null;
 }
 
 /** 로그인 상태와 프로필. profile이 null이면 닉네임·나이 확인을 아직 안 한 사람입니다 */
@@ -23,7 +25,7 @@ export function useAuth() {
       setProfile(null);
       return;
     }
-    const { data } = await supabase.from('profiles').select('id, nickname').eq('id', s.user.id).maybeSingle();
+    const { data } = await supabase.from('profiles').select('id, nickname, terms_version').eq('id', s.user.id).maybeSingle();
     setProfile(data);
   }, []);
 
