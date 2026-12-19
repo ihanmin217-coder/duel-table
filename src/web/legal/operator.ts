@@ -4,11 +4,11 @@
  */
 export const OPERATOR = {
   /** 운영자 (개인 운영이면 이름 또는 활동명) */
-  name: '[운영자 이름]',
+  name: '이한민',
   /** 문의·개인정보 관련 연락 이메일 */
-  email: '[문의 이메일]',
+  email: 'leehm_0110@naver.com',
   /** 개인정보 보호책임자 (개인 운영이면 운영자 본인) */
-  privacyOfficer: '[개인정보 보호책임자]',
+  privacyOfficer: '이한민 (운영자)',
 };
 
 export const SITE_NAME = '룰-하우스(Rule-House)';
