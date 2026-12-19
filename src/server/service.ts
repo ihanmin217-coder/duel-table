@@ -32,6 +32,7 @@ export const TIME_PRESETS: Record<string, TimeControl> = {
   m30: { kind: 'move', sec: 30 },
   m60: { kind: 'move', sec: 60 },
   m120: { kind: 'move', sec: 120 },
+  m180: { kind: 'move', sec: 180 },
   t3: { kind: 'total', sec: 180 },
   t5: { kind: 'total', sec: 300 },
   t10: { kind: 'total', sec: 600 },
@@ -44,11 +45,15 @@ export const LIVE_TIME_OPTIONS: Record<string, string[]> = {
   'sudoku-duel': ['none', 'm30', 'm60', 't3', 't5', 't10'],
   'one-two-three-poker': ['none', 'm60', 'm120'],
   'number-trick': ['none', 'm30', 'm60'],
+  oetonggil: ['none', 'm60', 'm180'],
 };
 /** 비동기 한 수 시간 */
 export const ASYNC_TIME_OPTIONS = ['a12', 'a24', 'a72'];
 /** 랜덤 매칭(랭크전)의 시간 규칙 */
 export const RANKED_TIME = 'm60';
+/** 게임별 랭크전 시간 규칙 (없으면 RANKED_TIME). 외통길도 사용자 결정으로 한 수 60초 (2026-12-19) */
+export const RANKED_TIME_BY_GAME: Record<string, string> = {};
+export const rankedTime = (game: string): string => RANKED_TIME_BY_GAME[game] ?? RANKED_TIME;
 /** 랭크전에서 고를 수 있는 설정 (넘버 트릭: 3인·4인 대기열이 따로) */
 export const RANKED_OPTIONS: Record<string, (o: Record<string, string>) => Record<string, string>> = {
   'number-trick': (o) => ({ players: o.players === '3' ? '3' : '4' }),
@@ -85,6 +90,15 @@ export function advanceClock(tc: TimeControl, clock: Clock | null, toAct: Seat[]
 export const SEAT_COLS = ['seat0', 'seat1', 'seat2', 'seat3'] as const;
 export const DEADLINE_COLS = ['deadline0', 'deadline1', 'deadline2', 'deadline3'] as const;
 type Deadlines = { deadline0: string | null; deadline1: string | null; deadline2?: string | null; deadline3?: string | null };
+
+/** 게임이 정한 강제 제한 시간(외통길 길 증명 3분)이 있으면 그 사람의 마감을 덮어씁니다 */
+export function withForcedLimit<P extends object>(g: GameSpec, state: unknown, patch: P, now: number): P {
+  const ms = g.forcedLimitMs?.(state);
+  if (ms == null) return patch;
+  const out = { ...patch } as Record<string, unknown>;
+  for (const p of g.def.toAct(state)) out[DEADLINE_COLS[p]] = new Date(now + ms).toISOString();
+  return out as unknown as P;
+}
 
 /** 마감을 모두 지웁니다 (대국이 끝났을 때) */
 export function noDeadlines(seats = 2): Deadlines {
@@ -235,7 +249,7 @@ function forfeit(g: GameSpec, state: unknown, loser: Seat, seats: number, reason
 /** 시계를 넘기고, 3인 이상이면 좌석별 시간 초과 결과도 함께 적어 둡니다 */
 function clockPatch(g: GameSpec, m: MatchRow, state: unknown, clock: Clock | null, mover: Seat | null, now: number): Partial<MatchRow> {
   const n = m.seats ?? 2;
-  const patch: Partial<MatchRow> = advanceClock(m.time_control, clock, g.def.toAct(state), mover, now, n);
+  const patch: Partial<MatchRow> = withForcedLimit(g, state, advanceClock(m.time_control, clock, g.def.toAct(state), mover, now, n), now);
   if (n > 2) patch.timeout_results = m.time_control.kind === 'none' ? null : Array.from({ length: n }, (_, p) => forfeit(g, state, p as Seat, n, 'timeout'));
   return patch;
 }
@@ -377,10 +391,10 @@ async function toView(db: Store, m: MatchRow, seat: Seat, def: (typeof GAME_SPEC
     ratingChange: m.rating_change ?? null,
     timeControl: m.time_control ?? { kind: 'none' },
     clock:
-      m.status === 'playing' && m.clock
+      m.status === 'playing' && (m.clock || deadlinesOf(m).some(Boolean))
         ? {
             deadline: deadlinesOf(m).map((d) => (d ? Date.parse(d) : null)),
-            bank: all.map((_, p) => (m.time_control.kind === 'total' && m.clock!.since[p] === null ? m.clock!.bank[p] : null)),
+            bank: all.map((_, p) => (m.clock && m.time_control.kind === 'total' && m.clock.since[p] === null ? m.clock.bank[p] : null)),
             now: Date.now(),
           }
         : null,
@@ -436,7 +450,7 @@ export async function queueMatch(db: Store, user: string, game: string, rand: ()
   const ratingFirst = RATING_FIRST_GAMES.includes(game);
   // 레이팅 순으로 앉히는 게임은 0번 좌석(레이팅이 높은 사람)이 선입니다
   const first = ratingFirst ? 0 : (Math.floor(rand() * size) as Seat);
-  const matched = await db.tryPair(game, user, g.makeConfig(first, opts), Math.floor(rand() * 2 ** 31), TIME_PRESETS[RANKED_TIME], size, ratingFirst);
+  const matched = await db.tryPair(game, user, g.makeConfig(first, opts), Math.floor(rand() * 2 ** 31), TIME_PRESETS[rankedTime(game)], size, ratingFirst);
   return { matched };
 }
 

@@ -86,3 +86,27 @@ export function TrickArt() {
     </svg>
   );
 }
+
+/** 외통길: 6×6 판 위로 입구에서 출구까지 이어지는 한 줄기 길과 숫자 칸 */
+export function OetonggilArt() {
+  const s = 16;
+  // 칸 중심을 잇는 길 (왼쪽 입구 → 아래쪽 출구)
+  const pts: [number, number][] = [[-0.6, 1], [0, 1], [1, 1], [2, 1], [2, 2], [2, 3], [1, 3], [1, 4], [2, 4], [3, 4], [4, 4], [4, 3], [4, 2], [5, 2], [5, 3], [5, 4], [5, 5], [5, 5.6]];
+  const d = pts.map(([c, r], k) => `${k ? 'L' : 'M'}${c * s + s / 2} ${r * s + s / 2}`).join('');
+  return (
+    <svg viewBox="-18 -14 128 124" aria-hidden="true">
+      {Array.from({ length: 7 }, (_, i) => (
+        <g key={i} stroke={FAINT} strokeWidth="1">
+          <line x1={i * s} y1="0" x2={i * s} y2={6 * s} />
+          <line x1="0" y1={i * s} x2={6 * s} y2={i * s} />
+        </g>
+      ))}
+      <path d={d} fill="none" stroke={INK} strokeWidth="5" strokeLinejoin="round" strokeLinecap="round" />
+      <path d="M-14 20l8 4-8 4z" fill={INK} />
+      <circle cx={6 * s + 8} cy={4 * s + 8} r="6" fill="#d8b46a" />
+      <text x={6 * s + 8} y={4 * s + 11.5} fontSize="9" fontWeight="700" textAnchor="middle" fill="#1f2d63">4</text>
+      <circle cx={2 * s + 8} cy="-6" r="6" fill="#d8b46a" />
+      <text x={2 * s + 8} y="-2.5" fontSize="9" fontWeight="700" textAnchor="middle" fill="#1f2d63">3</text>
+    </svg>
+  );
+}

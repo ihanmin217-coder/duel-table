@@ -433,3 +433,47 @@ h2.sec{font-size:20px;margin:28px 0 12px}
 .room-body .acts .pri{background:var(--g-grad)}
 .lobby-page .queue-box,.lobby-page .rooms li button,.lobby-page .empty-box button,.lobby-page .setup .acts .pri{background:var(--g-grad)}
 .lobby-page .ladder li.me{border-color:var(--g-accent);box-shadow:inset 3px 0 0 var(--g-accent)}
+/* 외통길 카드·로비 색: 호박색(시뮬레이터의 노란 판에서). 스도쿠 청록, 포커 와인, 넘버 트릭 보라와 겹치지 않게 */
+[data-game=oetonggil]{--g1:#2a1803;--g2:#5a3808;--g3:#946014;--g-glow:rgba(255,214,120,.38);--g-deep:#5a3808;--g-accent:light-dark(#9a6410,#f0c36a)}
+
+/* 외통길: 종이 판 위 펜 길, 위쪽·오른쪽 숫자 칸, 왼쪽·아래 입구·출구 */
+.ow-board-wrap{width:min(100%,600px);margin:0 auto;display:grid;gap:8px}
+.ow-board{display:grid;grid-template-columns:minmax(18px,.45fr) repeat(6,minmax(0,1fr)) minmax(18px,.45fr) minmax(30px,.8fr);gap:3px;background:var(--paper);border-radius:12px;padding:10px;box-shadow:0 10px 30px -12px rgba(0,0,0,.35)}
+.ow-cell{aspect-ratio:1;padding:0;border:1px solid var(--line);border-radius:4px;background:var(--paper);position:relative;overflow:hidden}
+.ow-cell.live{cursor:pointer}.ow-cell.live:hover{background:var(--soft)}
+.ow-cell.pend{box-shadow:inset 0 0 0 3px var(--band);background:var(--soft)}
+.ow-cell.last{box-shadow:inset 0 0 0 2px var(--gold)}
+.ow-cell.w{background:var(--hl)}
+.piece{display:block;width:100%;height:100%;pointer-events:none}
+.piece path{fill:none;stroke:var(--pc,var(--ink));stroke-width:9;stroke-linecap:round}
+.piece.fixed path,.ow-card .piece path{stroke:var(--bold)}
+.piece.ghosty path{opacity:.75;stroke-dasharray:2 0}
+.piece.ghost path{stroke:var(--mute);opacity:.35;stroke-dasharray:6 6}
+.ow-io{display:grid;place-items:center;height:100%;min-height:18px}
+.ow-io b,.ow-key b{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:5px;font-size:12px;line-height:1}
+.ow-io .entry,.ow-key .entry{background:var(--ink);color:var(--paper)}
+.ow-io .exit,.ow-key .exit{background:var(--paper);color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}
+.ow-num{align-self:center;justify-self:center;width:min(100%,40px);aspect-ratio:1;border-radius:50%;border:2px dashed var(--line);background:transparent;padding:0;font:700 clamp(16px,3vw,24px)/1 "Gaegu",cursive}
+.ow-num.live{cursor:pointer;border-color:var(--mute)}
+.ow-num.on{background:var(--band);color:#fff;border:0}
+.ow-num.pend{box-shadow:0 0 0 3px var(--gold)}
+.ow-key{margin:0;text-align:center;color:var(--mute);font-size:14px;display:flex;gap:6px;align-items:center;justify-content:center;flex-wrap:wrap}
+.ow-pal,.ow-vals{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.ow-pal button{width:52px;height:52px;padding:4px;border-radius:10px;border:1px solid var(--line);background:var(--paper)}
+.ow-pal button[aria-pressed=true]{border-color:var(--band);box-shadow:0 0 0 3px var(--band)}
+.ow-pal .piece path{stroke:var(--ink)}
+.ow-vals button{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--paper);font:700 22px/1 "Gaegu",cursive}
+.ow-vals button.on{background:var(--band);color:#fff}
+.ow-draft{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.ow-draft button{display:grid;gap:6px;padding:12px;border-radius:14px;border:1px solid var(--line);background:var(--paper);text-align:left;font-weight:700}
+.ow-draft button:not(:disabled):hover{border-color:var(--band);box-shadow:0 0 0 2px var(--band)}
+.ow-draft button:disabled{opacity:1}
+.ow-draft button.x{opacity:.35}
+.ow-draft small{font-weight:400;color:var(--mute)}
+.ow-card{width:100%;display:block}
+.ow-card .grid{stroke:var(--line);fill:none}
+.ow-card .piece path{stroke-width:9}
+.ow-card .numdot{fill:var(--band)}.ow-card .numtxt{fill:#fff}
+.ow-card .entry{fill:var(--ink);stroke:var(--ink)}.ow-card .exit{fill:var(--paper);stroke:var(--ink);stroke-width:1.5}
+.tut-board .game.ow{grid-template-columns:minmax(0,1fr)}
+.tut-board .ow-board-wrap{width:min(100%,440px)}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { MatchView, TimeControl } from '../../server/service.js';
+import { rankedTime, TIME_PRESETS, type MatchView, type TimeControl } from '../../server/service.js';
 import { GAMES, type GameEntry } from '../registry.js';
 import { api, ApiError, nicknameAvailable, supabase, type Profile } from './client.js';
 import { useOnlineMatch } from './useOnlineMatch.js';
@@ -619,7 +619,7 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
     <section className="ranked">
       <div className="queue-box">
         <h2>랜덤 매칭</h2>
-        <p className="sub">{rankedOpts.length ? '같은 인원을 기다리는 사람이 모이면 바로 대국합니다.' : '같은 게임을 기다리는 사람과 바로 대국합니다.'} 결과는 레이팅에 반영됩니다. 선은 {game.id === 'one-two-three-poker' ? '레이팅이 높은 사람(같으면 무작위)' : '무작위'}{game.options.length > rankedOpts.length ? ', 설정은 기본값' : ''}이고 {game.id === 'one-two-three-poker' ? '턴당' : '한 수에'} 60초씩입니다.</p>
+        <p className="sub">{rankedOpts.length ? '같은 인원을 기다리는 사람이 모이면 바로 대국합니다.' : '같은 게임을 기다리는 사람과 바로 대국합니다.'} 결과는 레이팅에 반영됩니다. 선은 {game.id === 'one-two-three-poker' ? '레이팅이 높은 사람(같으면 무작위)' : '무작위'}{game.options.length > rankedOpts.length ? ', 설정은 기본값' : ''}이고 시간은 {timeLabel(TIME_PRESETS[rankedTime(game.id)], game.id)}입니다.</p>
         {rankedOpts.map((o) => (
           <div key={o.key} className="opt" role="radiogroup" aria-label={o.label}>
             {o.choices.map((c) => (
@@ -675,7 +675,7 @@ export function RankedPanel({ game, profile, onLogin, onJoined }: { game: GameEn
 /** 시간 규칙을 사람이 읽는 말로 */
 export function timeLabel(tc: TimeControl | null | undefined, game?: string): string {
   if (!tc || tc.kind === 'none') return '시간 제한 없음';
-  if (tc.kind === 'move') return `${game === 'one-two-three-poker' ? '턴당' : '한 수'} ${tc.sec}초`;
+  if (tc.kind === 'move') return `${game === 'one-two-three-poker' ? '턴당' : '한 수'} ${tc.sec >= 180 && tc.sec % 60 === 0 ? `${tc.sec / 60}분` : `${tc.sec}초`}`;
   if (tc.kind === 'total') return `각자 ${tc.sec / 60}분`;
   return `비동기 · 한 수 ${tc.hours}시간`;
 }

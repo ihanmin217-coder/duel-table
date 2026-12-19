@@ -8,6 +8,8 @@ import type { SudokuState } from '../../games/sudoku-duel/engine.js';
 import type { Match } from '../match.js';
 import type { GameEntry } from '../registry.js';
 import { chokeWin, lineWin } from './sudokuPuzzles.js';
+import { blockPuzzle, finishPuzzle } from './oetonggilPuzzles.js';
+import type { PathState } from '../../games/oetonggil/engine.js';
 import { pokerComeback, pokerTutor, trickComeback } from './endgames.js';
 
 /** 튜토리얼 전용 상대: 정해 둔 방식으로 둡니다 */
@@ -127,8 +129,23 @@ function trickSteps(game: GameEntry): Step[] {
   ];
 }
 
+function oetonggilSteps(game: GameEntry): Step[] {
+  const card = (n: number) => game.rules.cards[n];
+  const won = (s: unknown) => (s as PathState).over?.winner === 0;
+  const make = () => game.def.init(game.makeConfig(0, {}), mulberry32(Date.now() & 0xffff));
+  return [
+    { title: card(0).title, text: card(0).text, svg: card(0).svg },
+    { title: card(1).title, text: card(1).text, svg: card(1).svg },
+    { title: card(2).title, text: `${card(2).text} 판 아래의 '놓을 길 모양'에서 모양을 고르고 빈칸을 눌러 놓은 뒤 '놓기'를 누르세요. 같은 모양으로 다시 누르면 빠지고, 다른 모양으로 누르면 바뀝니다.`, play: { board: 'free', make, bot: 'easy', goal: '길 타일을 놓아 한 턴 두기', done: (_s, n) => n >= 1 } },
+    { title: card(3).title, text: `${card(3).text} 판 위쪽이나 오른쪽의 빈 숫자 칸을 누르면 숫자를 고를 수 있습니다. 이번 턴에는 길과 함께 숫자도 놓아 보세요.`, play: { board: 'free', make, bot: 'easy', goal: '길과 숫자를 함께 놓기', done: (s) => (s as PathState).tokens[0] < 3 } },
+    { title: '연습 문제: 길 완성', text: '빈칸 세 개가 한 줄로 나란히 남았습니다. 흐름에 맞는 모양을 골라 한 번에 메워 길을 완성해 보세요.', play: { board: 'finish', make: finishPuzzle, bot: null, goal: '길을 완성해서 이기기', done: won, fail: (s) => !(s as PathState).over && (s as PathState).turn === 1 } },
+    { title: `연습 문제: ${card(4).title}`, text: `${card(4).text} 상대가 방금 숫자를 놓아 이 판은 더는 완성할 수 없게 되었습니다. 숫자가 놓인 줄의 타일 수를 세어 보고 "막혔다!"를 선언해 보세요.`, play: { board: 'block', make: blockPuzzle, bot: 'easy', goal: '"막혔다!"를 선언해서 이기기', done: won, fail: (s) => !(s as PathState).over && (s as PathState).log.some((e) => e.seat === 0 && e.move.t === 'tile') } },
+    { title: card(5).title, svg: card(5).svg, text: `${card(5).text} 이제 봇과 한 판 두어 보거나, 로비에서 다른 사람과 대국해 보세요.` },
+  ];
+}
+
 export function Tutorial({ game, onBot, onClose }: { game: GameEntry; onBot: () => void; onClose: () => void }) {
-  const steps = useMemo(() => (game.id === 'sudoku-duel' ? sudokuSteps(game) : game.id === 'number-trick' ? trickSteps(game) : pokerSteps(game)), [game]);
+  const steps = useMemo(() => (game.id === 'sudoku-duel' ? sudokuSteps(game) : game.id === 'number-trick' ? trickSteps(game) : game.id === 'oetonggil' ? oetonggilSteps(game) : pokerSteps(game)), [game]);
   const [i, setI] = useState(0);
   const step = steps[i];
   // 같은 판(board)을 쓰는 단계끼리는 이어서 둡니다. 설명만 있는 단계에서도 앞 판을 그대로 둡니다
@@ -145,7 +162,7 @@ export function Tutorial({ game, onBot, onClose }: { game: GameEntry; onBot: () 
         <p className="eyebrow">{game.name} 튜토리얼 · {i + 1} / {steps.length}</p>
         <ol className="tut-dots" aria-hidden="true">{steps.map((_, k) => <li key={k} className={k < i ? 'done' : k === i ? 'on' : ''} />)}</ol>
       </header>
-      <div className={`tut-body ${step.play ? (game.id === 'sudoku-duel' ? 'with-board' : 'stack') : ''}`}>
+      <div className={`tut-body ${step.play ? (game.id === 'sudoku-duel' || game.id === 'oetonggil' ? 'with-board' : 'stack') : ''}`}>
         <div className="tut-text">
           <h1>{step.title}</h1>
           <p>{step.text}</p>

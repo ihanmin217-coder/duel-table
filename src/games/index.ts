@@ -5,6 +5,7 @@
 import type { GameDef, GameResult, Seat } from '../core/game.js';
 import { sudokuDuel } from './sudoku-duel/engine.js';
 import { oneTwoThreePoker } from './one-two-three-poker/engine.js';
+import { oetonggil, PROOF_MS, type PathState } from './oetonggil/engine.js';
 import { numberTrick, forfeitResult as trickForfeit, type TrickState } from './number-trick/engine.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -18,6 +19,8 @@ export interface GameSpec {
   seats?: (config: unknown) => number;
   /** 3인 이상 게임에서 한 사람이 기권·시간 초과했을 때의 결과. 2인 게임은 상대 승리로 고정 */
   forfeit?: (state: unknown, loser: Seat, reason: string) => GameResult;
+  /** 시간 규칙과 상관없이 이 상태에서 지금 차례인 사람에게 주는 제한 시간(ms). 외통길의 3분 길 증명 */
+  forcedLimitMs?: (state: unknown) => number | null;
 }
 
 export const seatCount = (spec: GameSpec, config: unknown): number => spec.seats?.(config) ?? 2;
@@ -36,5 +39,10 @@ export const GAME_SPECS: Record<string, GameSpec> = {
     },
     seats: (c) => ((c as { players: number }).players === 3 ? 3 : 4),
     forfeit: (s, loser, reason) => trickForfeit(s as TrickState, loser, reason),
+  },
+  oetonggil: {
+    def: oetonggil,
+    makeConfig: (first, o) => ({ first, deck: o.deck === 'draft' ? 'draft' : 'basic' }),
+    forcedLimitMs: (s) => ((s as PathState).phase === 'proof' ? PROOF_MS : null),
   },
 };
